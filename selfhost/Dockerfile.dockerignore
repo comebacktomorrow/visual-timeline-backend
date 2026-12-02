@@ -6,3 +6,4 @@
 !worker/wrangler.jsonc
 !web/
 !selfhost/check-env.sh
+!selfhost/start-backend.sh

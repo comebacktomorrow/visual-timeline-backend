@@ -1391,6 +1391,8 @@ var VTCore = (() => {
    first, then the site/location chip (ellipsized), then the zone's city;
    the offset itself always stays */
 .ktl .card-head > .st, .ktl .t-head > .st { min-width:0; overflow:hidden; text-overflow:ellipsis; flex-shrink:10000; }
+/* a grid tile's chip or tags squeezed to a stub ("s\u2026") are hidden instead (fitChips) */
+.ktl .tile .t-head > .st.squeezed, .ktl .tile .t-head > .tags.squeezed { display:none; }
 .ktl .card-head > .st.tz, .ktl .t-head > .st.tz { display:flex; flex-shrink:1; font-variant-numeric:tabular-nums; }
 .ktl .st.tz .tzc { min-width:0; overflow:hidden; text-overflow:ellipsis; }
 .ktl .st.tz .tzo { flex:0 0 auto; white-space:pre; }
@@ -4428,7 +4430,7 @@ var VTCore = (() => {
     const minStep = steps.length ? Math.min(...steps) : 6e4;
     let busy = false;
     s.pollTimer = setInterval(async () => {
-      if (busy) {
+      if (busy || document.hidden) {
         return;
       }
       busy = true;
@@ -4586,6 +4588,21 @@ var VTCore = (() => {
   }
 
   // src/vt/grid/tile.ts
+  var MIN_CHIP_PX = 40;
+  function fitChips(head) {
+    if (head.clientWidth === 0) {
+      return;
+    }
+    const parts = [...head.querySelectorAll(":scope > .st:not(.tz), :scope > .tags")];
+    for (const p of parts) {
+      p.classList.remove("squeezed");
+    }
+    const isStub = (p) => p.classList.contains("tags") ? p.clientWidth < (p.firstElementChild?.offsetWidth ?? 0) : p.offsetWidth < MIN_CHIP_PX && p.scrollWidth > p.clientWidth;
+    const anyStub = () => parts.some((p) => !p.classList.contains("squeezed") && isStub(p));
+    for (let i = parts.length - 1; i >= 0 && anyStub(); i--) {
+      parts[i].classList.add("squeezed");
+    }
+  }
   function buildTile(s, decl, model) {
     const el = document.createElement("div");
     const zone = zoneFor(decl, s.TZ, s.cfg.thumbTimes, s.PANEL_TT);
@@ -4713,7 +4730,7 @@ var VTCore = (() => {
   function startPoll2(s) {
     let busy = false;
     s.pollTimer = setInterval(async () => {
-      if (busy) {
+      if (busy || document.hidden) {
         return;
       }
       busy = true;
@@ -4774,6 +4791,7 @@ var VTCore = (() => {
       tiles: {},
       destroyed: false,
       pollTimer: null,
+      chipFit: null,
       shownT: null,
       pv: makePreview(root, TZ),
       PANEL_TT: zoneTexts(TZ, TZ, false)
@@ -4824,6 +4842,17 @@ var VTCore = (() => {
       if (s.destroyed) {
         return;
       }
+      if (typeof ResizeObserver !== "undefined") {
+        s.chipFit = new ResizeObserver(() => {
+          for (const k of s.hosts) {
+            const h = s.tiles[k.id]?.el.querySelector(".t-head");
+            if (h) {
+              fitChips(h);
+            }
+          }
+        });
+        s.chipFit.observe(wrap);
+      }
       if (LIVE) {
         startPoll2(s);
       }
@@ -4844,6 +4873,7 @@ var VTCore = (() => {
         if (s.pollTimer) {
           clearInterval(s.pollTimer);
         }
+        s.chipFit?.disconnect();
         s.pv.retire();
         retireWrapper(wrap);
       }
