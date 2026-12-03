@@ -1393,9 +1393,18 @@ var VTCore = (() => {
 .ktl .card-head > .st, .ktl .t-head > .st { min-width:0; overflow:hidden; text-overflow:ellipsis; flex-shrink:10000; }
 /* a grid tile's chip or tags squeezed to a stub ("s\u2026") are hidden instead (fitChips) */
 .ktl .tile .t-head > .st.squeezed, .ktl .tile .t-head > .tags.squeezed { display:none; }
-.ktl .card-head > .st.tz, .ktl .t-head > .st.tz { display:flex; flex-shrink:1; font-variant-numeric:tabular-nums; }
+/* the zone chip floors at its offset: the city's column is minmax(0, max-content),
+   so it adds its whole width to the chip's preferred size and nothing to its
+   min-content size, which min-width then holds the chip to */
+.ktl .card-head > .st.tz, .ktl .t-head > .st.tz { display:grid; grid-template-columns:minmax(0, max-content) auto;
+                      min-width:min-content; flex-shrink:1; font-variant-numeric:tabular-nums; }
 .ktl .st.tz .tzc { min-width:0; overflow:hidden; text-overflow:ellipsis; }
-.ktl .st.tz .tzo { flex:0 0 auto; white-space:pre; }
+.ktl .st.tz .tzo { grid-column:2; white-space:pre; }
+.ktl .st.tz .tzc.squeezed { display:none; }
+/* a grid tile's name wider than what the chips leave ellipsises (fitChips sets
+   nm-fit only then); the zone chip shrinks to its offset first */
+.ktl .tile .t-head.nm-fit .nm { flex-shrink:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.ktl .tile .t-head.nm-fit > .st.tz { flex-shrink:1000; }
 .ktl .card-head .ft { font-variant-numeric:tabular-nums; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; flex-shrink:1; }
 .ktl .card-head .ft.stale { color:var(--ktl-off); }
 .ktl .card-head .ft.stale.nodata { color:var(--ktl-dim); }
@@ -1414,16 +1423,18 @@ var VTCore = (() => {
    read as a hard black line on any content. An ::after overlay stacks above
    the image instead. Emboss: dark line + light inner edge \u2014 each half only
    reads against opposing content, so the seam shades light frames and
-   highlights dark ones. */
-.ktl .strip.sep .slot + .slot::after { content:""; position:absolute; top:0; bottom:0; left:0;
+   highlights dark ones. Only between two frames: an empty slot (gap,
+   pause, pending, beyond the data) is part of one continuous hatch or
+   band, and a line at each of its slots would cut it into tiles. */
+.ktl .strip.sep .slot:not(.gap, .paused, .future, .beyond) + .slot:not(.gap, .paused, .future, .beyond)::after { content:""; position:absolute; top:0; bottom:0; left:0;
   width:1px; background:rgba(0,0,0,.05); box-shadow:1px 0 0 rgba(255,255,255,.12);
   pointer-events:none; z-index:1; }
 .ktl .slot img { position:absolute; top:0; left:50%; transform:translateX(-50%); height:100%; width:auto; }
 .ktl .slot img:not([src]) { visibility:hidden; }   /* queued (ui/imageQueue.ts): no alt text or broken-image icon meanwhile */
-.ktl .slot.gap { background:repeating-linear-gradient(45deg,var(--ktl-gap-a),var(--ktl-gap-a) 5px,var(--ktl-gap-b) 5px,var(--ktl-gap-b) 10px); }
+.ktl .slot.gap { background-image:repeating-linear-gradient(45deg,var(--ktl-gap-a),var(--ktl-gap-a) 5px,var(--ktl-gap-b) 5px,var(--ktl-gap-b) 10px); }
 /* no data (no promise in force, or none kept past its hold limit): the
  * neutral hatch, not the red one (docs/TIMELINE-MODEL.md) */
-.ktl .slot.gap.nodata { background:repeating-linear-gradient(45deg,var(--ktl-pause-a),var(--ktl-pause-a) 5px,var(--ktl-pause-b) 5px,var(--ktl-pause-b) 10px); }
+.ktl .slot.gap.nodata { background-image:repeating-linear-gradient(45deg,var(--ktl-pause-a),var(--ktl-pause-a) 5px,var(--ktl-pause-b) 5px,var(--ktl-pause-b) 10px); }
 /* dropped time inside cells that show a frame, at its true place: at least
  * a pixel, so an outage shorter than a slot still shows */
 .ktl .strip .drops { position:absolute; inset:0; pointer-events:none; z-index:2; }
@@ -1436,23 +1447,28 @@ var VTCore = (() => {
   font-size:10px; line-height:1; color:var(--ktl-link); opacity:.85; pointer-events:none; }
 .ktl .strip .clips { position:absolute; left:0; right:0; bottom:0; height:3px; pointer-events:none; z-index:2; }
 .ktl .strip .cliplane { position:absolute; top:0; bottom:0; min-width:1px; background:var(--ktl-link); opacity:.8; }
-.ktl .slot.paused { background:repeating-linear-gradient(45deg,var(--ktl-pause-a),var(--ktl-pause-a) 7px,var(--ktl-pause-b) 7px,var(--ktl-pause-b) 14px); }
+.ktl .slot.paused { background-image:repeating-linear-gradient(45deg,var(--ktl-pause-a),var(--ktl-pause-a) 7px,var(--ktl-pause-b) 7px,var(--ktl-pause-b) 14px); }
 .ktl.filterable [data-fk] { cursor:pointer; }
 .ktl.filterable [data-fk]:hover { text-decoration:underline; text-underline-offset:2px; }
 .ktl.filterable [data-fk]:focus-visible { outline:2px solid var(--ktl-accent); outline-offset:1px; }
 /* an inline header lets hover through to the image, but not its filters */
 .ktl.filterable .inline-head [data-fk] { pointer-events:auto; }
 /* a pause from a state query brings its own colour (its value mapping) */
-.ktl .slot.paused.tinted { background:repeating-linear-gradient(45deg,color-mix(in srgb,var(--ktl-band) 30%,transparent),color-mix(in srgb,var(--ktl-band) 30%,transparent) 7px,color-mix(in srgb,var(--ktl-band) 12%,transparent) 7px,color-mix(in srgb,var(--ktl-band) 12%,transparent) 14px); }
+.ktl .slot.paused.tinted { background-image:repeating-linear-gradient(45deg,color-mix(in srgb,var(--ktl-band) 30%,transparent),color-mix(in srgb,var(--ktl-band) 30%,transparent) 7px,color-mix(in srgb,var(--ktl-band) 12%,transparent) 7px,color-mix(in srgb,var(--ktl-band) 12%,transparent) 14px); }
 /* hatch continuity: each slot is its own element, so a per-element gradient
- * restarts at every slot edge \u2014 a run of narrow slots shows only the first
- * stripe color and reads as a SOLID block. dressStrip aligns each empty
- * slot's background-position to its offset in the strip (at build, and for
- * the slots the live poll adds), so the diagonals
- * run continuously across runs. (NOT background-attachment:fixed \u2014 Chrome
- * refuses to paint fixed backgrounds inside Grafana's transformed panels.)
+ * restarts at every slot edge, and a slot's own-size background tile repeats
+ * inside a slot narrower than the stripes' period (10\u221A2 px at 45\xB0): either
+ * way the diagonals break at seams. So every slot paints a window onto ONE
+ * strip-wide pattern: the strip is a size container, each slot's background
+ * is 100cqw wide, shifted by --at (the slot's start as a fraction of the
+ * strip, set by renderStrip from the same time spans its flex-grow uses).
+ * Exact to the subpixel, and right after a resize with no re-measuring.
+ * (NOT background-attachment:fixed \u2014 Chrome refuses to paint fixed
+ * backgrounds inside Grafana's transformed panels.)
  * A wide pause band also carries its label inline \u2014 a strip that is ALL
  * pause should say why without requiring a hover. */
+.ktl .strip { container-type:inline-size; }
+.ktl .strip > .slot { background-size:100cqw 100%; background-position:calc(var(--at, 0) * -100cqw) 0; }
 .ktl .slot .band-label { position:absolute; inset:0; display:flex; align-items:center; justify-content:center;
   font-size:10px; font-weight:700; letter-spacing:.06em; color:var(--ktl-dim);
   white-space:nowrap; overflow:hidden; pointer-events:none; }
@@ -3958,12 +3974,11 @@ var VTCore = (() => {
 
   // src/vt/timeline/card.ts
   function dressStrip(model) {
-    const todo = model.slots.filter((sl) => sl.el && !sl.frame);
-    const at = todo.map((sl) => ({ left: sl.el.offsetLeft, width: sl.el.offsetWidth }));
+    const todo = model.slots.filter((sl) => sl.el && sl.paused);
+    const width = todo.map((sl) => sl.el.offsetWidth);
     todo.forEach((sl, i) => {
       const el = sl.el;
-      el.style.backgroundPosition = -at[i].left + "px 0";
-      if (sl.paused && at[i].width >= 90 && !el.querySelector(".band-label")) {
+      if (width[i] >= 90 && !el.querySelector(".band-label")) {
         const lab = document.createElement("span");
         lab.className = "band-label";
         lab.textContent = pauseInfo(sl).label;
@@ -3999,6 +4014,8 @@ var VTCore = (() => {
     const old = strip.__cells ??= /* @__PURE__ */ new Map();
     const next = /* @__PURE__ */ new Map();
     const before = strip.querySelector(".drops");
+    const total = model.slots.reduce((a, x) => a + x.span, 0) || 1;
+    let acc = 0;
     for (const cell of cells) {
       const sl = cell.slots[0];
       let el = old.get(cell.key);
@@ -4014,6 +4031,8 @@ var VTCore = (() => {
       }
       const span = cell.slots.reduce((a, x) => a + x.span, 0);
       el.style.flexGrow = String(span / 1e3);
+      el.style.setProperty("--at", String(acc / total));
+      acc += span;
       if (sl.paused) {
         const pi = pauseInfo(sl);
         el.title = pi.label.toLowerCase();
@@ -4589,10 +4608,14 @@ var VTCore = (() => {
 
   // src/vt/grid/tile.ts
   var MIN_CHIP_PX = 40;
+  var MIN_CITY_PX = 16;
   function fitChips(head) {
     if (head.clientWidth === 0) {
       return;
     }
+    head.classList.remove("nm-fit");
+    const city = head.querySelector(":scope > .st.tz > .tzc");
+    city?.classList.remove("squeezed");
     const parts = [...head.querySelectorAll(":scope > .st:not(.tz), :scope > .tags")];
     for (const p of parts) {
       p.classList.remove("squeezed");
@@ -4601,6 +4624,12 @@ var VTCore = (() => {
     const anyStub = () => parts.some((p) => !p.classList.contains("squeezed") && isStub(p));
     for (let i = parts.length - 1; i >= 0 && anyStub(); i--) {
       parts[i].classList.add("squeezed");
+    }
+    if (head.scrollWidth > head.clientWidth) {
+      head.classList.add("nm-fit");
+    }
+    if (city && city.clientWidth < MIN_CITY_PX && city.scrollWidth > city.clientWidth) {
+      city.classList.add("squeezed");
     }
   }
   function buildTile(s, decl, model) {
