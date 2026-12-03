@@ -1659,7 +1659,14 @@ var VTCore = (() => {
 .ktl-pop.player .lane.clip { background:var(--ktl-link); opacity:.45; }
 .ktl-pop.player .stage video.spare { display:none !important; }
 .ktl-pop.player .tick.clip-start { height:100%; width:2px; background:var(--ktl-link); opacity:.9; }
-.ktl-pop.player .thumb.clip { border-left:2px solid var(--ktl-link); }
+/* as pictures, each clip a region over the stills, at its own times: drawn
+ * only while it's the clip the playhead is in, as a box (where each clip
+ * starts is its tick) */
+.ktl-pop.player .clip-region { position:absolute; top:0; bottom:0; box-sizing:border-box; }
+.ktl-pop.player .clip-region.lit { box-shadow:inset 0 0 0 2px var(--ktl-link); }
+/* video playing here: the timeline either side of its clip shaded */
+.ktl-pop.player .shade { position:absolute; top:0; bottom:0; background:rgba(0,0,0,.45); pointer-events:none; }
+.ktl-pop.player .scrub.lit-clip .lane.clip.lit { opacity:.95; }
 .ktl-pop.player.no-stills button[data-a="style-ticks"], .ktl-pop.player.no-stills button[data-a="style-thumbs"] { display:none; }
 /* video this scale can't show: a bubble over the picture, just above the
  * timeline; pressed, it zooms the dashboard to the slot as Zoom does */
@@ -2101,6 +2108,7 @@ var VTCore = (() => {
   }
   var PLAY_TARGET_S = 10;
   var MAX_RATE = 16;
+  var MIN_FRAMES_PER_STILL = 2;
   var isGap = (k) => k === "dropped" || k === "nodata" || k === "paused";
   var Reel = class {
     /** `seed`: a frame to show until the reel loads (the one clicked); it's
@@ -2121,7 +2129,14 @@ var VTCore = (() => {
       /** the most items the view can tell apart (the player's ticks): video is
        * played only when every clip in the slot is one of them */
       this.capacity = Infinity;
+      /** a video session: the viewer chose to watch the slot's video, however
+       * long (the player's "Play video from here"); its clips play over the
+       * stills, at real time, while they all fit the view */
+      this.session = false;
       this.seq = 0;
+      /** clipSpans, worked out once for these frames, clips and ratio (each
+       * is replaced, never changed in place, when it changes) */
+      this.spansFor = null;
       if (seed) {
         this.frames = [seed];
       }
@@ -2168,9 +2183,20 @@ var VTCore = (() => {
       this.intervals = this.src.intervals(this.frames, { from, to }, sample2, this.clips);
       return true;
     }
-    /** the clips' parts of the slot, in order, not overlapping (where two
-     * overlap, the later one from its start) */
+    /** the clips' parts of the slot that add frames to its stills
+     * (addsFrames), in order, not overlapping (where two overlap, the later
+     * one from its start) */
     clipSpans() {
+      const k = this.spansFor;
+      if (k && k.frames === this.frames && k.clips === this.clips && k.ratio === this.ratio) {
+        return k.spans;
+      }
+      const spans = this.addsFrames(this.allSpans());
+      this.spansFor = { frames: this.frames, clips: this.clips, ratio: this.ratio, spans };
+      return spans;
+    }
+    /** every clip's part of the slot, whether it adds frames or not */
+    allSpans() {
       const out = [];
       const { from, to } = this.slot;
       this.clips.forEach((c, i) => {
@@ -2181,6 +2207,53 @@ var VTCore = (() => {
         }
       });
       return out;
+    }
+    /** the clip parts (in order, not overlapping) that add frames to the
+     * host's stills: a part's frames (its length times its frame rate) are at
+     * least MIN_FRAMES_PER_STILL per still over the same stretch, from the
+     * still in force at its start (or the clip's start, if later) to its end.
+     * Over no stills, it does. Over stills, a clip with no frame rate never
+     * does, and one whose length (ratio) is unknown doesn't yet: the stills
+     * show until it's known. One sweep over the parts and the frames
+     * together. */
+    addsFrames(parts) {
+      const fs = this.frames;
+      let j = 0;
+      let inForce = null;
+      return parts.filter((c) => {
+        while (j < fs.length && fs[j].ts <= c.from) {
+          inForce = fs[j++];
+        }
+        let stills = inForce ? 1 : 0;
+        const from = inForce ? Math.max(c.clip.from, inForce.ts) : c.from;
+        for (let i = j; i < fs.length && fs[i].ts < c.to; i++) {
+          const n = fs[i].count;
+          stills += n && n > 1 ? n : 1;
+        }
+        if (!stills) {
+          return true;
+        }
+        const fps = c.clip.fps;
+        if (!fps || !(fps > 0) || this.ratio === null) {
+          return false;
+        }
+        return (c.to - from) * this.ratio * fps >= MIN_FRAMES_PER_STILL * stills;
+      });
+    }
+    /** the stretches over the slot, but a clip that adds no frames is no
+     * clip: what it covered is no data again */
+    stretches() {
+      if (!this.intervals.some((iv) => iv.kind === "clip")) {
+        return this.intervals;
+      }
+      const used = new Set(this.clipSpans().map((c) => c.clip));
+      return this.intervals.map((iv) => {
+        if (iv.kind !== "clip" || iv.clip && used.has(iv.clip)) {
+          return iv;
+        }
+        const { clip: _clip, ...rest } = iv;
+        return { ...rest, kind: "nodata" };
+      });
     }
     /** how much video the slot holds (s), once a clip's length is known */
     videoSeconds() {
@@ -2195,29 +2268,45 @@ var VTCore = (() => {
      * frames are; leaving clips out would break the video's flow). Its length
      * unknown yet, 1. */
     videoRate() {
-      if (this.clipSpans().length > this.capacity) {
+      if (!this.fits()) {
         return null;
       }
       const v = this.videoSeconds();
+      if (this.session && v !== null && v > PLAY_TARGET_S * MAX_RATE) {
+        return 1;
+      }
       if (v === null || v <= PLAY_TARGET_S) {
         return 1;
       }
       return v <= PLAY_TARGET_S * MAX_RATE ? v / PLAY_TARGET_S : null;
+    }
+    /** every clip in the slot is one the view can show: none is left out */
+    fits() {
+      return this.clipSpans().length <= this.capacity;
+    }
+    /** the slot's video fits the view but is too long to watch in a few
+     * seconds: it plays only in a video session */
+    long() {
+      return !this.session && this.clipSpans().length > 0 && this.fits() && this.videoRate() === null;
     }
     /** the clips' parts that play over the stills: all, while the slot's
      * video is short enough to watch; none when it's sampled */
     watched() {
       return this.videoRate() === null ? [] : this.clipSpans();
     }
-    /** the picture for a clip's part (the still nearest its start, within
-     * it, else the one in force there): our thumbnails are the stills */
-    stillFor(c) {
-      const inside = this.frames.find((f) => f.ts >= c.from && f.ts < c.to);
-      if (inside) {
-        return inside;
+    /** the slot's pictures, at most n, evenly through it: every still taken
+     * within it, those a clip plays over too (the player's thumbnails, with
+     * the clips drawn over them where they fall) */
+    pictures(n) {
+      const fs = this.frames.filter((f) => f.ts >= this.slot.from && f.ts < this.slot.to);
+      if (fs.length <= n) {
+        return fs;
       }
-      const j = frameIndexAt(this.frames, c.from);
-      return j >= 0 ? this.frames[j] : null;
+      const out = [];
+      for (let i = 0; i < n; i++) {
+        out.push(fs[Math.floor(i * fs.length / n)]);
+      }
+      return out;
     }
     /** the watched clip's part of the slot in force at t, if any */
     clipAt(t) {
@@ -2258,7 +2347,7 @@ var VTCore = (() => {
     gaps() {
       const spans = this.watched();
       const out = [];
-      for (const iv of this.intervals) {
+      for (const iv of this.stretches()) {
         if (!isGap(iv.kind) || iv.to <= this.slot.from || iv.from >= this.slot.to) {
           continue;
         }
@@ -2285,7 +2374,7 @@ var VTCore = (() => {
       }
       if (this.videoRate() === null) {
         const { from, to } = this.slot;
-        for (const iv of this.intervals) {
+        for (const iv of this.stretches()) {
           if (iv.kind !== "clip" || iv.to <= from || iv.from >= to) {
             continue;
           }
@@ -2306,7 +2395,7 @@ var VTCore = (() => {
       if (span) {
         return { frame, interval: null, kind: "clip", gap: false, span };
       }
-      const interval = this.intervals.find((x) => x.from <= t && t < x.to) || null;
+      const interval = this.stretches().find((x) => x.from <= t && t < x.to) || null;
       if (interval?.kind === "clip") {
         const c = this.clipSpans().find((x) => x.from <= t && t < x.to);
         if (c) {
@@ -2516,32 +2605,78 @@ var VTCore = (() => {
     let spareClip = null;
     let spareSrc = "";
     let spareT = null;
+    let swapWanted = false;
+    let spareSeeking = false;
+    const waiters = /* @__PURE__ */ new Set();
+    const isReady = () => video.readyState >= 1 && pendingT === null && !swapWanted;
+    function flushReady() {
+      if (!isReady()) {
+        return;
+      }
+      for (const cb of [...waiters]) {
+        waiters.delete(cb);
+        cb();
+      }
+    }
     const srcOf = (c) => prefs.hd && c.hi ? c.hi : c.url;
     function show(c, driving) {
       const t = host.t();
       const src = srcOf(c);
-      if (src !== vidSrc) {
-        if (src === spareSrc) {
-          takeSpare();
-        } else {
-          vidClip = c;
-          vidSrc = src;
-          pendingT = t;
-          video.src = src;
+      if (src === vidSrc) {
+        if (swapWanted) {
+          swapWanted = false;
+          waitFor(false);
+        }
+        if (driving) {
           return;
         }
-      }
-      if (driving) {
+        if (video.readyState >= 1 && video.duration > 0) {
+          video.currentTime = videoTime(c, t, video.duration);
+        } else {
+          pendingT = t;
+        }
         return;
       }
-      if (video.readyState >= 1 && video.duration > 0) {
-        video.currentTime = videoTime(c, t, video.duration);
-      } else {
+      if (!video.dataset.pic) {
+        swapWanted = false;
+        vidClip = c;
+        vidSrc = src;
         pendingT = t;
+        video.src = src;
+        return;
       }
+      if (src !== spareSrc) {
+        spareClip = c;
+        spareSrc = src;
+        spare.preload = "auto";
+        spare.src = src;
+        spareT = t;
+      } else if (spare.readyState >= 1 && spare.duration > 0) {
+        const at = videoTime(c, t, spare.duration);
+        if (Math.abs(spare.currentTime - at) > 0.02) {
+          spareSeeking = true;
+          spare.currentTime = at;
+        }
+      } else {
+        spareT = t;
+      }
+      swapWanted = true;
+      waitFor(true);
+      trySwap();
+    }
+    function trySwap() {
+      if (!swapWanted || host.gone()) {
+        return;
+      }
+      if (!spare.dataset.pic || spare.readyState < 2 || spareT !== null || spareSeeking || spare.seeking) {
+        return;
+      }
+      swapWanted = false;
+      takeSpare();
+      flushReady();
     }
     function preload(c) {
-      if (!c) {
+      if (!c || swapWanted) {
         return;
       }
       const src = srcOf(c.clip);
@@ -2559,11 +2694,11 @@ var VTCore = (() => {
       video.classList.add("spare");
       spare.classList.remove("spare");
       [video, spare] = [spare, video];
-      vidClip = spareClip;
-      vidSrc = spareSrc;
+      [vidClip, spareClip] = [spareClip, vidClip];
+      [vidSrc, spareSrc] = [spareSrc, vidSrc];
       pendingT = null;
-      spareClip = null;
-      spareSrc = "";
+      spareT = null;
+      spareSeeking = false;
       video.muted = prefs.muted;
       picture();
       waitFor(video.readyState < 3 && video.seeking);
@@ -2578,8 +2713,11 @@ var VTCore = (() => {
             noteClipLength(spareClip.url, v.duration);
           }
           if (spareClip && spareT !== null && v.duration > 0) {
+            spareSeeking = true;
             v.currentTime = videoTime(spareClip, spareT, v.duration);
           }
+          spareT = null;
+          trySwap();
           return;
         }
         host.sized(v.videoWidth, v.videoHeight);
@@ -2590,10 +2728,19 @@ var VTCore = (() => {
           v.currentTime = videoTime(vidClip, pendingT, v.duration);
         }
         pendingT = null;
+        flushReady();
+      });
+      v.addEventListener("seeked", () => {
+        if (v === spare) {
+          spareSeeking = false;
+        }
       });
       const drawn = () => {
         if (!v.seeking && v.readyState >= 2) {
           v.dataset.pic = "1";
+        }
+        if (v === spare) {
+          trySwap();
         }
       };
       v.addEventListener("loadstart", () => {
@@ -2620,7 +2767,14 @@ var VTCore = (() => {
       }
       v.addEventListener("error", () => {
         if (v !== video) {
+          const wanted = swapWanted ? spareClip : null;
           spareSrc = "";
+          spareClip = null;
+          if (wanted && !host.gone()) {
+            swapWanted = false;
+            delete video.dataset.pic;
+            show(wanted, false);
+          }
           return;
         }
         if (host.gone() || !vidClip || !vidClip.hi || vidSrc !== vidClip.hi) {
@@ -2651,7 +2805,7 @@ var VTCore = (() => {
       }
       waitTimer = setTimeout(() => {
         waitTimer = null;
-        if (!host.gone() && video.readyState < 3 && !buffered(video, video.currentTime)) {
+        if (!host.gone() && (swapWanted || video.readyState < 3 && !buffered(video, video.currentTime))) {
           loading(true);
         }
       }, LOADING_AFTER_MS);
@@ -2672,9 +2826,21 @@ var VTCore = (() => {
       elements,
       show,
       preload,
-      ready: () => video.readyState >= 1 && pendingT === null,
+      ready: isReady,
+      onReady(cb) {
+        if (isReady()) {
+          cb();
+          return () => {
+          };
+        }
+        waiters.add(cb);
+        return () => {
+          waiters.delete(cb);
+        };
+      },
       waitFor,
       release() {
+        waiters.clear();
         for (const v of [video, spare]) {
           releaseVideo(v);
         }
@@ -2705,6 +2871,12 @@ var VTCore = (() => {
     const thumbs = scrub.querySelector(".thumbs");
     const ticks = scrub.querySelector(".ticks");
     const headEl = scrub.querySelector(".head");
+    const shades = [0, 1].map(() => {
+      const d = document.createElement("div");
+      d.className = "shade";
+      scrub.insertBefore(d, headEl);
+      return d;
+    });
     const width = () => scrub.clientWidth || 560;
     const slot = () => host.reel().slot;
     const span = () => Math.max(1, slot().to - slot().from);
@@ -2727,9 +2899,11 @@ var VTCore = (() => {
         d.style.width = Math.max(0, Math.min(100, xOf(iv.to)) - Math.max(0, xOf(iv.from))) + "%";
         lanes.appendChild(d);
       }
+      clipEls = [];
       for (const c of reel.clipSpans()) {
         const d = document.createElement("div");
         d.className = "lane clip";
+        clipEls.push({ from: c.from, to: c.to, el: d });
         d.title = "video";
         d.style.left = Math.max(0, xOf(c.from)) + "%";
         d.style.width = Math.max(0, Math.min(100, xOf(c.to)) - Math.max(0, xOf(c.from))) + "%";
@@ -2751,21 +2925,22 @@ var VTCore = (() => {
       }
       thumbs.textContent = "";
       if (host.style() !== "thumbs") {
+        head(lastT);
         return;
       }
-      const fs = reel.shown(Math.max(4, Math.floor(width() / THUMB_PX)));
-      const gaps = [...reel.gaps(), ...reel.watched()].sort((a, z) => a.from - z.from);
-      const cell = (f, from, to, prior2 = false, clip = false) => {
+      const fs = reel.pictures(Math.max(4, Math.floor(width() / THUMB_PX)));
+      const gaps = reel.gaps();
+      const cell = (f, from, to, prior2 = false) => {
         const c = document.createElement("div");
-        c.className = "thumb" + (prior2 ? " prior" : "") + (clip ? " clip" : "");
+        c.className = "thumb" + (prior2 ? " prior" : "");
         c.style.left = xOf(from) + "%";
         c.style.width = Math.max(0, xOf(to) - xOf(from)) + "%";
+        thumbs.appendChild(c);
         const ti = document.createElement("img");
         ti.alt = "";
         ti.referrerPolicy = "no-referrer";
         ti.src = f.url;
         c.appendChild(ti);
-        thumbs.appendChild(c);
       };
       const prior = reel.prior();
       const firstTs = fs.length ? fs[0].ts : slot().to;
@@ -2779,11 +2954,40 @@ var VTCore = (() => {
         cell(f, f.ts, gap ? gap.from : next);
       });
       for (const c of watched) {
-        const f = reel.stillFor(c);
-        if (f) {
-          cell(f, c.from, c.to, false, true);
+        const d = document.createElement("div");
+        d.className = "clip-region";
+        d.style.left = xOf(c.from) + "%";
+        d.style.width = Math.max(0, xOf(c.to) - xOf(c.from)) + "%";
+        clipEls.push({ from: c.from, to: c.to, el: d });
+        thumbs.appendChild(d);
+      }
+      head(lastT);
+    }
+    let lastT = NaN;
+    let clipEls = [];
+    const setStyle = (el, k, v) => {
+      if (el.style[k] !== v) {
+        el.style[k] = v;
+      }
+    };
+    function head(t) {
+      lastT = t;
+      setStyle(headEl, "left", xOf(t) + "%");
+      const c = Number.isNaN(t) ? null : host.reel().clipAt(t);
+      if (scrub.classList.contains("lit-clip") !== !!c) {
+        scrub.classList.toggle("lit-clip", !!c);
+      }
+      for (const x of clipEls) {
+        const on = !!c && x.from === c.from && x.to === c.to;
+        if (x.el.classList.contains("lit") !== on) {
+          x.el.classList.toggle("lit", on);
         }
       }
+      const [a, z] = shades;
+      setStyle(a, "left", "0%");
+      setStyle(a, "width", c ? Math.max(0, xOf(c.from)) + "%" : "0%");
+      setStyle(z, "left", c ? Math.min(100, xOf(c.to)) + "%" : "100%");
+      setStyle(z, "width", c ? Math.max(0, 100 - xOf(c.to)) + "%" : "0%");
     }
     const tAt = (clientX) => {
       const r = scrub.getBoundingClientRect();
@@ -2844,9 +3048,7 @@ var VTCore = (() => {
       draw,
       width,
       xOf,
-      head(t) {
-        headEl.style.left = xOf(t) + "%";
-      },
+      head,
       value(t, text) {
         setAttr(scrub, "aria-valuemin", String(Math.round(slot().from)));
         setAttr(scrub, "aria-valuemax", String(Math.round(slot().to - 1)));
@@ -2872,7 +3074,7 @@ var VTCore = (() => {
   }, startTs = start?.ts ?? 0) {
     const prefs = loadPrefs(ctx.scrubber);
     el.classList.add("player");
-    el.innerHTML = '<div class="top">' + (ctx.onZoom ? btn("zoom", ICON_ZOOM, "Zoom the dashboard to this slot") : "<span></span>") + '<span class="title"></span>' + btn("close", "\u2715", "Close (Esc)") + '</div><div class="stage"><div class="state" aria-live="polite"></div>' + (ctx.onZoom ? '<button type="button" class="zoom-video" data-a="zoom-video">\u25B6 Zoom in for the video</button>' : '<span class="zoom-video">\u25B6 Video at a closer zoom</span>') + '</div><div class="scrub" role="slider" tabindex="0" aria-label="The frames in this slot"><div class="lanes"></div><div class="thumbs"></div><div class="ticks"></div><div class="head"></div></div><div class="bar"><span class="time"></span><span class="transport">' + btn("prev-slot", "\u2039\u2039", "Previous slot (Shift+\u2190)") + btn("prev", "\u2039", "Previous frame in this slot (\u2190)") + btn("play", "\u25B6", "Play the frames in this slot (Space)") + btn("next", "\u203A", "Next frame in this slot (\u2192)") + btn("next-slot", "\u203A\u203A", "Next slot (Shift+\u2192)") + '</span><span class="opts">' + btn("mute", "", "Sound") + btn("hd", "HD", "Video quality") + btn("style-ticks", ICON_TICKS, "Scrubber: a tick per frame") + btn("style-thumbs", ICON_THUMBS, "Scrubber: the frames as pictures") + btn("fps", "", "Speed") + "</span></div>";
+    el.innerHTML = '<div class="top">' + (ctx.onZoom ? btn("zoom", ICON_ZOOM, "Zoom the dashboard to this slot") : "<span></span>") + '<span class="title"></span>' + btn("close", "\u2715", "Close (Esc)") + '</div><div class="stage"><div class="state" aria-live="polite"></div><button type="button" class="zoom-video"></button></div><div class="scrub" role="slider" tabindex="0" aria-label="The frames in this slot"><div class="lanes"></div><div class="thumbs"></div><div class="ticks"></div><div class="head"></div></div><div class="bar"><span class="time"></span><span class="transport">' + btn("prev-slot", "\u2039\u2039", "Previous slot (Shift+\u2190)") + btn("prev", "\u2039", "Previous frame in this slot (\u2190)") + btn("play", "\u25B6", "Play the frames in this slot (Space)") + btn("next", "\u203A", "Next frame in this slot (\u2192)") + btn("next-slot", "\u203A\u203A", "Next slot (Shift+\u2192)") + '</span><span class="opts">' + btn("mute", "", "Sound") + btn("hd", "HD", "Video quality") + btn("style-ticks", ICON_TICKS, "Scrubber: a tick per frame") + btn("style-thumbs", ICON_THUMBS, "Scrubber: the frames as pictures") + btn("fps", "", "Speed") + "</span></div>";
     const img = document.createElement("img");
     img.alt = "frame";
     img.referrerPolicy = "no-referrer";
@@ -2895,7 +3097,11 @@ var VTCore = (() => {
     const titleEl = el.querySelector(".title");
     const timeEl = el.querySelector(".time");
     const b = (a) => el.querySelector(`button[data-a="${a}"]`);
-    const firstSlot = ctx.slotAt(startTs) ?? { from: startTs - ctx.step / 2, to: startTs + ctx.step / 2, ts: startTs };
+    function slotAt2(at) {
+      const sl = ctx.slotAt(at);
+      return sl && sl.frameTs !== void 0 && sl.frameTs >= sl.to ? { ...sl, to: sl.frameTs + 1 } : sl;
+    }
+    const firstSlot = slotAt2(startTs) ?? { from: startTs - ctx.step / 2, to: startTs + ctx.step / 2, ts: startTs };
     let reel = new Reel(ctx, firstSlot, start ?? void 0);
     let t = startTs;
     let playing = false;
@@ -2907,7 +3113,7 @@ var VTCore = (() => {
       if (!pendingGo) {
         return;
       }
-      pendingGo.v.removeEventListener("loadedmetadata", pendingGo.h);
+      pendingGo.cancel();
       if (pendingGo.timer) {
         clearTimeout(pendingGo.timer);
       }
@@ -2948,7 +3154,7 @@ var VTCore = (() => {
     function labels() {
       if (videoMode()) {
         b("fps").textContent = fmtRate(rateNow());
-        b("fps").title = "Video speed" + (speed === null && ctx.autoSpeed ? " (fits this slot's video into about ten seconds)" : "") + ": click for faster, round from \xBC\xD7";
+        b("fps").title = "Video speed" + (speed === null && ctx.autoSpeed && !reel.session ? " (fits this slot's video into about ten seconds)" : "") + ": click for faster, round from \xBC\xD7";
       } else {
         b("fps").textContent = prefs.fps + " fps";
         b("fps").title = "Speed";
@@ -2960,14 +3166,17 @@ var VTCore = (() => {
       const n = reel.stops(most()).length;
       const can = reel.playable(most());
       b("play").disabled = !can;
-      b("play").title = !can ? "One frame in this slot: nothing to play" : playing ? "Pause (Space)" : "Play this slot (Space)";
+      b("play").title = !can ? "One frame in this slot: nothing to play" : playing ? "Pause (Space)" : reel.session ? "Play the video (Space)" : "Play this slot (Space)";
       b("play").setAttribute("aria-label", b("play").title);
       b("prev").disabled = b("next").disabled = n < 2;
       el.classList.toggle("thumbs", prefs.style === "thumbs");
       reel.capacity = most();
       const clips = reel.clipSpans();
       el.classList.toggle("no-stills", !reel.frames.length);
-      el.classList.toggle("video-far", clips.length > 0 && reel.videoRate() === null);
+      const far = clips.length > 0 && reel.videoRate() === null;
+      el.classList.toggle("video-far", far || reel.session);
+      el.classList.toggle("session", reel.session);
+      bubble();
       el.classList.toggle("has-clip", clips.length > 0);
       el.classList.toggle("has-hi", clips.some((c) => !!c.clip.hi));
       b("mute").innerHTML = prefs.muted ? ICON_MUTED : ICON_SOUND;
@@ -2975,6 +3184,54 @@ var VTCore = (() => {
       b("mute").setAttribute("aria-label", b("mute").title);
       b("hd").setAttribute("aria-pressed", String(prefs.hd));
       b("hd").title = prefs.hd ? "Playing the larger video: switch to the smaller" : "Playing the smaller video: switch to the larger";
+    }
+    function bubble() {
+      const z = el.querySelector(".zoom-video");
+      const set = (a, text, title, disabled = false) => {
+        if (z.dataset.a !== a) {
+          z.dataset.a = a;
+        }
+        if (z.textContent !== text) {
+          z.textContent = text;
+        }
+        if (z.title !== title) {
+          z.title = title;
+          z.setAttribute("aria-label", title);
+        }
+        z.disabled = disabled;
+      };
+      if (reel.session) {
+        set("stills", "Show stills", "Stop the video and step the slot's stills again");
+      } else if (reel.long()) {
+        const at = ctx.tt.time(t) + ctx.tt.sfx(t);
+        set("session", "\u25B6 Play video from " + at, "Play the slot's video from the playhead, on through its clips, at real time");
+      } else if (ctx.onZoom) {
+        set("zoom-video", "\u25B6 Zoom in for the video", "More clips in this slot than the timeline shows: zoom the dashboard to the slot to watch them");
+      } else {
+        set("zoom-video", "\u25B6 Video at a closer zoom", "More clips in this slot than the timeline shows", true);
+      }
+    }
+    function startSession() {
+      stop();
+      reel.session = true;
+      scrubber.draw();
+      labels();
+      if (!reel.clipAt(t)) {
+        const ws = reel.watched();
+        const next = ws.find((c) => c.from > t) ?? ws[0];
+        if (next) {
+          t = next.from;
+        }
+      }
+      seek(t);
+      play();
+    }
+    function endSession() {
+      stop();
+      reel.session = false;
+      scrubber.draw();
+      labels();
+      seek(t);
     }
     function show() {
       scrubber.head(t);
@@ -3027,7 +3284,8 @@ var VTCore = (() => {
       const at = f ? f.ts : t;
       timeEl.textContent = ctx.tt.time(at) + ctx.tt.sfx(at);
       scrubber.value(t, timeEl.textContent);
-      const sampled = reel.clips.length > 0 && reel.videoRate() === null;
+      bubble();
+      const sampled = reel.clipSpans().length > 0 && reel.videoRate() === null;
       const zoom = el.querySelector('button[data-a="zoom"]');
       if (zoom) {
         zoom.classList.toggle("hint", total > shown || sampled);
@@ -3113,7 +3371,7 @@ var VTCore = (() => {
         const video = media.video;
         const d = video.duration;
         if (d > 0) {
-          t = Math.max(span.from, clipTime(span.clip, video.currentTime, d));
+          t = Math.min(span.to - 1, Math.max(span.from, clipTime(span.clip, video.currentTime, d)));
           scrubber.head(t);
           caption(null);
         }
@@ -3133,12 +3391,12 @@ var VTCore = (() => {
           cancelAnimationFrame(raf);
           raf = 0;
         }
-        const v2 = media.video;
-        v2.muted = prefs.muted;
-        v2.playbackRate = rateNow();
-        playVideo(v2).catch(() => {
-          v2.muted = true;
-          return playVideo(v2);
+        const v = media.video;
+        v.muted = prefs.muted;
+        v.playbackRate = rateNow();
+        playVideo(v).catch(() => {
+          v.muted = true;
+          return playVideo(v);
         }).catch(() => stop());
         const ws = reel.watched();
         media.preload(ws.find((c) => c.from >= span.to - 1 && c.clip !== span.clip) ?? ws.find((c) => c.clip !== span.clip));
@@ -3149,15 +3407,14 @@ var VTCore = (() => {
         go();
         return;
       }
-      const v = media.video;
-      const h = () => {
-        v.removeEventListener("loadedmetadata", h);
-        if (pendingGo) {
-          pendingGo.timer = setTimeout(go, 0);
+      const wait = { cancel: () => {
+      }, timer: null };
+      pendingGo = wait;
+      wait.cancel = media.onReady(() => {
+        if (pendingGo === wait) {
+          wait.timer = setTimeout(go, 0);
         }
-      };
-      pendingGo = { v, h, timer: null };
-      v.addEventListener("loadedmetadata", h);
+      });
     }
     function play() {
       if (playing || !reel.playable(most())) {
@@ -3168,7 +3425,7 @@ var VTCore = (() => {
       run();
     }
     function toSlot(dir) {
-      const next = ctx.slotAt(dir > 0 ? slot().to : slot().from - 1);
+      const next = slotAt2(dir > 0 ? slot().to : slot().from - 1);
       if (!next || next.from === slot().from) {
         return;
       }
@@ -3265,6 +3522,12 @@ var VTCore = (() => {
           stop();
           ctx.onZoom?.(slot().from, slot().to);
           close();
+          break;
+        case "session":
+          startSession();
+          break;
+        case "stills":
+          endSession();
           break;
       }
     };
@@ -3957,7 +4220,7 @@ var VTCore = (() => {
       }
       const rate = reel.videoRate();
       const all = reel.clipSpans();
-      const spans = (rate === null ? all : reel.watched()).sort((a, z) => z.to - z.from - (a.to - a.from));
+      const spans = [...rate === null ? all : reel.watched()].sort((a, z) => z.to - z.from - (a.to - a.from));
       const span = all.find((c) => c.from <= sl.ts && sl.ts < c.to) ?? spans[0];
       if (span && span.clip.hi && target.clip && (rate !== null || !reel.inSlot().length)) {
         clipOn = true;
