@@ -1638,7 +1638,10 @@ var VTCore = (() => {
 .ktl-pop.player.video .stage img { display:none; }
 .ktl-pop.player.video.no-picture .stage img[src] { display:block; }
 .ktl-pop.player.video.no-picture .stage video { display:none; }
-.ktl-pop.player.video.loading .stage .state { color:var(--ktl-text); font-weight:500; opacity:.85; }
+/* over the still a video shows while it loads: on a pill, as the zoom bubble
+ * is, so it reads over a picture's own burnt-in caption */
+.ktl-pop.player.video.loading .stage .state { color:var(--ktl-text); font-weight:500; left:50%; right:auto;
+  transform:translateX(-50%); padding:1px 10px; border-radius:12px; background:var(--ktl-float-bg); white-space:nowrap; }
 .ktl-pop.player:not(.has-clip) button[data-a="mute"], .ktl-pop.player:not(.has-clip) button[data-a="hd"],
 .ktl-pop.player:not(.has-hi) button[data-a="hd"] { display:none; }
 .ktl-pop.player.off .stage img { opacity:.35; }
@@ -2588,12 +2591,17 @@ var VTCore = (() => {
         }
         pendingT = null;
       });
+      const drawn = () => {
+        if (!v.seeking && v.readyState >= 2) {
+          v.dataset.pic = "1";
+        }
+      };
       v.addEventListener("loadstart", () => {
         delete v.dataset.pic;
       });
-      v.addEventListener("loadeddata", () => {
-        v.dataset.pic = "1";
-      });
+      for (const e of ["loadeddata", "canplay", "seeked", "playing"]) {
+        v.addEventListener(e, drawn);
+      }
       for (const e of ["waiting", "seeking", "loadstart"]) {
         v.addEventListener(e, () => {
           if (v === video) {
@@ -2781,11 +2789,32 @@ var VTCore = (() => {
       const r = scrub.getBoundingClientRect();
       return slot().from + Math.max(0, Math.min(1, (clientX - r.left) / Math.max(1, r.width))) * span();
     };
-    scrub.addEventListener("pointermove", (e) => host.seekTo(tAt(e.clientX)));
-    scrub.addEventListener("pointerdown", (e) => {
-      scrub.setPointerCapture?.(e.pointerId);
+    let held = false;
+    scrub.addEventListener("pointermove", (e) => {
+      if (!held && host.playing()) {
+        return;
+      }
       host.seekTo(tAt(e.clientX));
     });
+    scrub.addEventListener("pointerdown", (e) => {
+      if (held || e.isPrimary === false || e.button > 0) {
+        return;
+      }
+      scrub.setPointerCapture?.(e.pointerId);
+      held = true;
+      host.hold(true);
+      host.seekTo(tAt(e.clientX));
+    });
+    const letGo = () => {
+      if (!held) {
+        return;
+      }
+      held = false;
+      host.hold(false);
+    };
+    for (const ev of ["pointerup", "pointercancel", "lostpointercapture"]) {
+      scrub.addEventListener(ev, letGo);
+    }
     scrub.addEventListener("keydown", (e) => {
       if (e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) {
         return;
@@ -2889,6 +2918,7 @@ var VTCore = (() => {
     const rateNow = () => speed ?? (ctx.autoSpeed ? reel.videoRate() ?? 1 : 1);
     let hiTimer = null;
     let gone = false;
+    let resume = false;
     const scrubber = makeScrubber(el.querySelector(".scrub"), {
       reel: () => reel,
       most: () => most(),
@@ -2898,6 +2928,17 @@ var VTCore = (() => {
           stop();
         }
         seek(to);
+      },
+      playing: () => playing,
+      hold: (on) => {
+        if (on) {
+          resume = playing;
+          return;
+        }
+        if (resume && !gone) {
+          resume = false;
+          play();
+        }
       },
       step: (dir) => act(dir > 0 ? "next" : "prev")
     });
@@ -2920,6 +2961,7 @@ var VTCore = (() => {
       const can = reel.playable(most());
       b("play").disabled = !can;
       b("play").title = !can ? "One frame in this slot: nothing to play" : playing ? "Pause (Space)" : "Play this slot (Space)";
+      b("play").setAttribute("aria-label", b("play").title);
       b("prev").disabled = b("next").disabled = n < 2;
       el.classList.toggle("thumbs", prefs.style === "thumbs");
       reel.capacity = most();
@@ -3142,6 +3184,7 @@ var VTCore = (() => {
       void load(at);
     }
     const act = (a) => {
+      resume = false;
       switch (a) {
         case "play":
           if (playing) {
