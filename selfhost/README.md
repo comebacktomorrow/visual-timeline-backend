@@ -1,7 +1,9 @@
 # Self-hosting Visual Timeline (experimental)
 
 Everything on your own hardware, in one Docker Compose file: the frames
-backend and a Grafana with the plugin and a ready data source. Frames never
+backend and a Grafana with the
+[Visual Timeline plugin](https://github.com/comebacktomorrow/visual-timeline)
+and a ready data source. Frames never
 leave your network, and there are no request quotas or cloud accounts.
 
 > **Experimental.** It works, and it runs the same backend code as the
@@ -26,7 +28,11 @@ leave your network, and there are no request quotas or cloud accounts.
   Grafana catalog on its first start. Already run Grafana? See
   [Use your own Grafana](#use-your-own-grafana).
 
-You need Docker with Compose v2, and a clone of this repository.
+You need Docker with Compose v2, and a clone of this repository
+([visual-timeline-backend](https://github.com/comebacktomorrow/visual-timeline-backend)).
+Grafana installs the plugin itself, from the plugin's
+[GitHub releases](https://github.com/comebacktomorrow/visual-timeline/releases):
+`VT_PLUGIN_VERSION` in `.env` picks the release (see `.env.example`).
 
 Declared pauses and each host's time zone, location and tags come from the
 backend's `/states` and `/sources` through two more queries, as in
@@ -34,7 +40,8 @@ backend's `/states` and `/sources` through two more queries, as in
 
 Coming from 1.x? The stack replaces its Visual Timeline API data source and
 starter dashboard itself, and your frames are kept. See
-[docs/MIGRATING-2.0.md](../docs/MIGRATING-2.0.md).
+the plugin's
+[docs/MIGRATING-2.0.md](https://github.com/comebacktomorrow/visual-timeline/blob/main/docs/MIGRATING-2.0.md).
 
 ## Start it
 
@@ -50,8 +57,8 @@ placeholder; `docker compose -f selfhost/docker-compose.yml logs` names
 which one. `VIEWER_TOKEN` is one of them: the backend refuses every read
 without a viewer token, and Grafana reads with this one.
 
-The first run builds the backend image and the plugin, so it takes a few
-minutes. Then open Grafana (user `admin`, password `GF_SECURITY_ADMIN_PASSWORD`
+The first run builds the backend image and downloads the plugin, so it
+takes a few minutes. Then open Grafana (user `admin`, password `GF_SECURITY_ADMIN_PASSWORD`
 from `.env`; Grafana sets it only when it first creates the account, so change
 it in Grafana after that) and the **Visual Timeline** dashboard. It's empty
 until something uploads frames. The data source is provisioned from `.env` and
@@ -201,6 +208,18 @@ Plan the disk accordingly.
 git pull
 docker compose -f selfhost/docker-compose.yml up -d --build
 ```
+
+That updates the backend. The plugin updates when `VT_PLUGIN_VERSION`
+changes (in `.env`, or its default in `docker-compose.yml` after a pull):
+Grafana installs the pinned version when it starts.
+
+> **Upgrading from the stack in the plugin repository** (before the backend
+> moved to its own repository): that stack built the plugin from source and
+> mounted it into Grafana. This one installs a release instead, so clone
+> this repository, copy your `selfhost/.env` (and `cameras.json`) across,
+> and run `up -d --build` from here. Keep the compose project name
+> (`visual-timeline-selfhost`, set in `docker-compose.yml`) so the frames
+> and Grafana volumes carry over.
 
 > **Upgrading from a version that published the ports on every
 > interface:** the backend and Grafana now listen on `127.0.0.1` only. If
