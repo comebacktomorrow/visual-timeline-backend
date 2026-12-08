@@ -29,7 +29,9 @@
   `web/app.html` and the data reads (`/sources`, `/frames`, `/states`,
   `/frame/…`) on its Access host, authorized by the Access JWT, so no viewer
   key is in the page address. Anyone the Access policy lets in may view
-  every site; only `ADMIN_PRINCIPALS` get the admin page and API. It's off
-  until `FRAMES` and `ASSETS` are bound. The JWT check moves to
+  every site; only `ADMIN_PRINCIPALS` get the admin page and API. The
+  viewer is the host's front page (`/`), and the admin page moves to
+  `/admin`. The viewer is off until `FRAMES` and `ASSETS` are bound, and `/`
+  then leads to `/admin`. The JWT check moves to
   `worker/lib/access-jwt.mjs`. The upload Worker, Grafana's reads and `?k=`
   links are unchanged.

@@ -132,6 +132,11 @@ const framesPath = (site = 'site-a') => `/frames?site=${site}&source=source-1&fr
 
 test('anyone the Access policy lets in can use the viewer: page, script, every site, images on this host', async () => {
   const d = deployment();
+  const front = await req(d, 'GET', '/', { jwt: jwtViewer });
+  assert.equal(front.status, 200, 'the viewer is the front page');
+  assert.match(front.body, /<script src="vt-core\.js"><\/script>/);
+  assert.match(front.headers.get('content-security-policy'), /frame-ancestors 'none'/);
+  d.env.ASSETS.calls.length = 0;
   const page = await req(d, 'GET', '/app.html', { jwt: jwtViewer });
   assert.equal(page.status, 200);
   assert.match(page.body, /<script src="vt-core\.js"><\/script>/);
@@ -199,25 +204,23 @@ test('the viewer reads with no key in the page URL: the core sends no header and
 
 test('a signed-in person who is not an admin gets the viewer, and nothing of the admin page or API', async () => {
   const d = deployment();
-  let root;
   const lines = await logged(async () => {
-    root = await req(d, 'GET', '/', { jwt: jwtViewer });
-    for (const [method, path] of [['GET', '/index.html'], ['GET', '/app.js'], ['GET', '/api/me'], ['GET', '/api/sites'],
+    for (const [method, path] of [['GET', '/admin'], ['GET', '/admin/'], ['GET', '/admin/app.js'], ['GET', '/admin/app.css'], ['GET', '/index.html'], ['GET', '/api/me'], ['GET', '/api/sites'],
       ['GET', '/api/audit'], ['POST', '/api/sites/site-a'], ['POST', '/api/sites/site-a/revoke']]) {
       const r = await req(d, method, path, { jwt: jwtViewer, headers: { origin: ORIGIN, 'content-type': 'application/json' }, body: method === 'POST' ? '{}' : undefined });
       assert.equal(r.status, 403, `${method} ${path}`);
     }
   });
-  assert.equal(root.status, 302);
-  assert.equal(root.headers.get('location'), '/app.html', 'no key in the address it sends them to');
   assert.equal(d.calls.registry, 0, 'never reaches the registry');
   assert.ok(lines.some((l) => l.includes('not in ADMIN_PRINCIPALS') && l.includes(VIEWER)));
 
-  // an admin still gets the admin page at /, and the viewer too
-  const a = await req(d, 'GET', '/', { jwt: jwtAdmin });
+  // an admin gets the admin page at /admin, and the same viewer at /
+  const a = await req(d, 'GET', '/admin', { jwt: jwtAdmin });
   assert.equal(a.status, 200);
-  assert.match(a.body, /<script src="\/?app\.js"/);
-  assert.equal((await req(d, 'GET', '/app.html', { jwt: jwtAdmin })).status, 200);
+  assert.match(a.body, /<title>Site tokens<\/title>/);
+  const v = await req(d, 'GET', '/', { jwt: jwtAdmin });
+  assert.equal(v.status, 200);
+  assert.match(v.body, /vt-core\.js/);
 });
 
 /* ---------------- refused ---------------- */
@@ -237,7 +240,7 @@ test('without a valid Access JWT the viewer serves nothing and reads nothing', a
   };
   const lines = await logged(async () => {
     for (const [name, jwt] of Object.entries(cases)) {
-      for (const path of ['/app.html', '/vt-core.js', '/sources', framesPath(), '/states', `/frame/lo/site-a/source-1/${NOW}.jpg`]) {
+      for (const path of ['/', '/app.html', '/admin', '/vt-core.js', '/sources', framesPath(), '/states', `/frame/lo/site-a/source-1/${NOW}.jpg`]) {
         const r = await req(d, 'GET', path, { jwt });
         assert.equal(r.status, 403, `${name}: ${path}`);
         assert.equal(r.body, 'forbidden');
@@ -278,7 +281,10 @@ test('the Access host takes no writes to the frames API, from anyone', async () 
 test('without FRAMES and ASSETS bound, the admin Worker is the admin page alone', async () => {
   const d = deployment({ viewer: false });
   await logged(async () => {
-    assert.equal((await req(d, 'GET', '/', { jwt: jwtViewer })).status, 403, 'no redirect to a viewer that is not there');
+    assert.equal((await req(d, 'GET', '/', { jwt: jwtViewer })).status, 403, 'no viewer here, and not an admin');
+    const root = await req(d, 'GET', '/', { jwt: jwtAdmin });
+    assert.equal(root.status, 302, 'an admin is sent on to the admin page');
+    assert.equal(root.headers.get('location'), '/admin');
     assert.equal((await req(d, 'GET', '/sources', { jwt: jwtViewer })).status, 403);
     assert.equal((await req(d, 'GET', '/app.html', { jwt: jwtAdmin })).status, 404);
     assert.equal((await req(d, 'GET', '/sources', { jwt: jwtAdmin })).status, 404);

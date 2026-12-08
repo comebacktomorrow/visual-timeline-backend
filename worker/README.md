@@ -297,7 +297,7 @@ come later.
 
 | Method and path | Does |
 | --- | --- |
-| `GET /` | The admin page. |
+| `GET /admin` | The admin page. (`/` is the standalone viewer when it is set up, below; otherwise it leads here.) |
 | `GET /api/sites` | Every site: token ids, labels, devices, created, expires, by. Never tokens or hashes. |
 | `GET /api/sites/{site}` | One site. |
 | `POST /api/sites/{site}` `{label?, device?}` | Creates the site with its first token; `409` if it exists. Returns `{id, token}` once. |
@@ -307,8 +307,7 @@ come later.
 | `GET /api/audit?site=&since=&limit=` | The audit log, newest first. |
 
 Anyone Access lets in who isn't in `ADMIN_PRINCIPALS` gets `403` from all of
-these, and `GET /` sends them to the standalone viewer when it is set up
-(below).
+these.
 
 Writes must be same-origin `application/json` requests, so another site's
 page can't drive the API through an admin's browser. A change reaches every
@@ -362,8 +361,8 @@ everything):
    with any other role is not an admin. Changing the list is redeploying (or
    re-putting) it; changing who may sign in at all is the Access policy.
 
-5. Check it: open the hostname and sign in; the page shows "Signed in as
-   …". Without a session, `curl -s -o /dev/null -w '%{http_code}\n'
+5. Check it: open `https://<host>/admin` and sign in; the page shows
+   "Signed in as …". Without a session, `curl -s -o /dev/null -w '%{http_code}\n'
    https://<host>/api/sites` must not be `200` (Access answers with a
    redirect to its login, and the Worker refuses anything without a valid
    JWT with `403`). `wrangler tail -c admin/wrangler.jsonc` shows `admin
@@ -393,8 +392,9 @@ nothing to leak through history, bookmarks or pasted links.
   `Cf-Access-Jwt-Assertion` with an email) gets the viewer and every site.
   `ADMIN_PRINCIPALS` still decides who gets the admin page and API, so adding
   a viewer to the Access policy gives them the viewer and a `403` for
-  everything else; `/` sends them to `/app.html`.
-- **What it serves:** `GET /app.html`, `/vt-core.js` and the data reads
+  everything else.
+- **What it serves:** the viewer as the host's front page (`GET /`, also at
+  `/app.html`), `/vt-core.js` and the data reads
   (`/sources`, `/frames`, `/states`, `/frame/…`) with the same answers as the
   upload Worker, read straight from the frames bucket. Nothing else from
   `web/`, and no writes: `/upload`, `/declare` and `/reindex` aren't routes
@@ -423,8 +423,8 @@ nothing to leak through history, bookmarks or pasted links.
 2. Deploy again (`npx wrangler deploy -c admin/wrangler.local.jsonc`).
 3. Add the viewers to the Access application's Allow policy (emails, an
    email domain or an identity-provider group).
-4. Check it: sign in as a viewer and open `https://<host>/` (it lands on
-   `/app.html`, showing frames rather than "demo data"); `/api/sites` must
+4. Check it: sign in as a viewer and open `https://<host>/` (the viewer,
+   showing frames rather than "demo data"); `/admin` and `/api/sites` must
    answer `403` for them. Without a session, `/sources` must not be `200`.
 
 An Access session ends after the application's session duration; the page

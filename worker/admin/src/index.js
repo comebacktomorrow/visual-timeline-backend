@@ -18,11 +18,11 @@
  * decided by the Access policy. Grafana, players and unattended screens keep
  * reading from the upload Worker with the viewer token, unchanged.
  *
- *   GET    /app.html, /vt-core.js            the standalone viewer
+ *   GET    /, /app.html, /vt-core.js         the standalone viewer
  *   GET    /sources, /frames, /states,       its data reads, as on the upload
  *          /frame/{variant}/{site}/…         Worker (docs/API.md)
  *
- *   GET    /                                 the admin page (anyone else: to /app.html)
+ *   GET    /admin                            the admin page (/ leads here when there's no viewer)
  *   GET    /api/me                           {principal}
  *   GET    /api/sites                        every site (ids, labels, dates; never tokens or hashes)
  *   GET    /api/sites/{site}                 one site
@@ -57,7 +57,8 @@ const CSP = "default-src 'none'; script-src 'self'; style-src 'self'; connect-sr
  * inline styles; everything it loads is on this host */
 const VIEWER_CSP = "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; " +
   "connect-src 'self'; img-src 'self' data: blob:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
-const VIEWER_FILES = new Set(['/app.html', '/vt-core.js']);
+// path → the file in web/: the viewer is the host's front page
+const VIEWER_FILES = new Map([['/', '/app.html'], ['/app.html', '/app.html'], ['/vt-core.js', '/vt-core.js']]);
 
 export default {
   async fetch(request, env, ctx) {
@@ -72,9 +73,6 @@ export default {
       const viewed = await viewer(request, env, ctx, url);
       if (viewed) {return viewed;}
       if (!who.admin) {
-        if (request.method === 'GET' && url.pathname === '/' && viewerEnabled(env)) {
-          return new Response(null, { status: 302, headers: { location: '/app.html', ...SECURITY } });
-        }
         console.warn(JSON.stringify({ msg: 'admin refused', reason: 'not in ADMIN_PRINCIPALS', path: url.pathname, principal: who.principal }));
         return text('forbidden', 403);
       }
@@ -104,9 +102,10 @@ const viewerEnabled = (env) => Boolean(env.FRAMES && env.ASSETS);
  * needed nor looked at. */
 async function viewer(request, env, ctx, url) {
   if (request.method !== 'GET' || !viewerEnabled(env)) {return null;}
-  if (VIEWER_FILES.has(url.pathname)) {
-    const res = await env.ASSETS.fetch(new Request(new URL(url.pathname, url.origin)));
-    const html = url.pathname.endsWith('.html');
+  const file = VIEWER_FILES.get(url.pathname);
+  if (file) {
+    const res = await env.ASSETS.fetch(new Request(new URL(file, url.origin)));
+    const html = file.endsWith('.html');
     const headers = { ...SECURITY, 'content-type': res.headers.get('content-type') || (html ? 'text/html; charset=utf-8' : 'text/javascript; charset=utf-8') };
     if (html) {headers['content-security-policy'] = VIEWER_CSP;} else {headers['cache-control'] = 'no-cache';}
     return new Response(res.body, { status: res.status, headers });
@@ -207,12 +206,15 @@ async function issued(res) {
   return json({ ...body, propagation: PROPAGATION });
 }
 
+/* The admin page lives under /admin; / is the viewer, or, where the viewer
+ * isn't set up, a way to the admin page. */
 function page(path) {
-  if (path === '/' || path === '/index.html') {
+  if (path === '/admin' || path === '/admin/') {
     return new Response(PAGE_HTML, { headers: { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': CSP, ...SECURITY } });
   }
-  if (path === '/app.js') {return new Response(PAGE_JS, { headers: { 'content-type': 'text/javascript; charset=utf-8', ...SECURITY } });}
-  if (path === '/app.css') {return new Response(PAGE_CSS, { headers: { 'content-type': 'text/css; charset=utf-8', ...SECURITY } });}
+  if (path === '/admin/app.js') {return new Response(PAGE_JS, { headers: { 'content-type': 'text/javascript; charset=utf-8', ...SECURITY } });}
+  if (path === '/admin/app.css') {return new Response(PAGE_CSS, { headers: { 'content-type': 'text/css; charset=utf-8', ...SECURITY } });}
+  if (path === '/') {return new Response(null, { status: 302, headers: { location: '/admin', ...SECURITY } });}
   return text('not found', 404);
 }
 

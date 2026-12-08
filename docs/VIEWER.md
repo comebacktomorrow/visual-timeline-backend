@@ -46,7 +46,7 @@ The reference admin Worker can serve `app.html` on its own host behind a
 Cloudflare Access application (see "The standalone viewer behind Access" in
 [worker/README.md](../worker/README.md)). People sign in, and the page, its
 API calls and its images all go to that host with the Access cookie, so the
-link carries no key: `https://<admin host>/app.html?site=site-a&from=now-6h`
+link carries no key: `https://<admin host>/?site=site-a&from=now-6h`
 is safe to bookmark and paste. Anyone the Access policy lets in sees every
 site. The embed (`index.html`) isn't served there, because the host can't
 be framed.
