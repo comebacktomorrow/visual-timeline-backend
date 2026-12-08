@@ -98,13 +98,22 @@ tiny):
 
 This keeps D1 and the frame index out of it. In phase 1a the script is the
 only writer and is run by one operator at a time, so plain KV writes are
-enough there, with one check: **to test before building**, whether a
-`wrangler` read straight after a write sees it. If a read can be up to a
-minute stale, two quick commands on one site (`add` then `rotate`, or two
-device tokens) would each read the record from before the other wrote, and
-the first token would vanish. So the script reads its own write back, and
-refuses a second write to a site until the record it reads matches the one
-it last wrote.
+enough there, with one check, **tested before building (8 Dec 2026)**:
+whether a `wrangler` read straight after a write sees it. On a scratch
+namespace (since deleted):
+
+- a **new key** was visible to `wrangler kv key get` at once;
+- an **overwrite** was not: 7 of 8 immediate reads returned the previous
+  value, and the new value appeared after 29 s and 52 s in two timed runs
+  (Cloudflare documents up to 60 s);
+- `wrangler kv key list` showed a new key at once.
+
+So two quick commands on one site (`add` then `rotate`, or two device
+tokens) would each read the record from before the other wrote, and the
+first token would vanish. The script therefore keeps a revision number in
+each record and a local journal of the revision it last wrote per site, and
+refuses a second write to a site ("try again in N s") until KV shows that
+revision.
 
 ## 2. Upload Worker: read-only, wire contract unchanged
 

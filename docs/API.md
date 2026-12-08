@@ -268,6 +268,14 @@ say) still works; it just gets no hi-res preview.
 
 ## Write auth: adding a site (reference worker)
 
+> **With a `SITE_TOKENS` KV namespace bound**, each site's tokens are a record
+> of their own, and `worker/scripts/sites.mjs` adds, rotates and revokes one
+> site without touching the others ([worker/README.md](../worker/README.md),
+> "Optional: site tokens in KV"; design in [SITE-TOKENS.md](SITE-TOKENS.md)).
+> The wire contract is the same either way: `Authorization: Bearer` plus
+> `X-Site`, `401` on mismatch, `411` from the bodyless probe below. A site
+> with no KV record uses the `UPLOAD_TOKENS` map described here.
+
 `UPLOAD_TOKENS` is **one secret holding the whole map**, `{site: token}` —
 not one secret per site:
 
