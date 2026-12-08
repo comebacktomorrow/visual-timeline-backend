@@ -1,7 +1,7 @@
 # Design: site provisioning and the upload-token lifecycle
 
 Status: **phase 1a built and in use** (`worker/scripts/sites.mjs`). **Phase 1b:
-a first slice is built, not deployed** (`worker/admin/`, see "Phase 1b, first
+a first slice is built and in use** (`worker/admin/`, see "Phase 1b, first
 slice" in §3). The rest of phase 1b, and phases 2 to 4, are proposals.
 
 ## Problem
@@ -60,8 +60,11 @@ kiosk agent, the BrightSign screenshot plugin) are unchanged.
   written can read as missing for up to about 60 s, because KV caches "not
   found"; and remote `wrangler kv key get` exits non-zero (a 404) for a
   missing key.
-- **Next:** the first slice of phase 1b (an admin page behind Cloudflare
-  Access) is in review. The rest of phase 1b waits for an orchestrator.
+- **The first slice of phase 1b is deployed:** the admin page, behind
+  Cloudflare Access, with one admin. Sites can be listed, added, rotated and
+  revoked from a browser as well as with the script.
+- **Next:** the rest of phase 1b (roles, site scopes, service tokens, the
+  script calling the API) waits for an orchestrator.
 
 ## 1. Storage: one KV record per site
 
@@ -121,7 +124,9 @@ enough there, with one check, **tested before building (8 Dec 2026)**:
 whether a `wrangler` read straight after a write sees it. On a scratch
 namespace (since deleted):
 
-- a **new key** was visible to `wrangler kv key get` at once;
+- a **new key** was visible to `wrangler kv key get` at once, unless it had
+  been read in the minute before (then KV can keep answering "not found" for
+  up to about 60 s; seen in production, §5);
 - an **overwrite** was not: 7 of 8 immediate reads returned the previous
   value, and the new value appeared after 29 s and 52 s in two timed runs
   (Cloudflare documents up to 60 s);
@@ -295,9 +300,12 @@ their current per-host config.
   clients expect), or
 - a **device token**, one per host (the `device` field).
 
-Both pass the same check. Device tokens mean adding a device mints a token
-rather than sharing one, and revoking a device touches nobody else. They need
-per-device secret files on the fleet side, and no client change.
+Both pass the same check, and neither is tied to a source: the upload Worker
+accepts any token in a site's record for any `X-Source` in that site, so a
+leaked device token can upload as any host there. Device tokens mean adding a
+device mints a token rather than sharing one, and revoking a device touches
+nobody else. They need per-device secret files on the fleet side, and no
+client change.
 
 **Rotation.** No schedule yet; the pieces are in place (several tokens,
 expiry, audit, matched-token-id logging):
