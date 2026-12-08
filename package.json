@@ -1,0 +1,14 @@
+{
+  "name": "visual-timeline-backend",
+  "private": true,
+  "description": "Reference frames backend for the Visual Timeline Grafana plugin. The worker has its own package.json in worker/.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "scripts": {
+    "update-core": "node scripts/update-core.mjs"
+  },
+  "devDependencies": {
+    "@grafana/tsconfig": "2.2.0",
+    "esbuild": "0.28.2"
+  }
+}

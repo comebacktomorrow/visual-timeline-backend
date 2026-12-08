@@ -1,0 +1,16 @@
+# esbuild and @grafana/tsconfig for scripts/update-core.mjs
+node_modules/
+# scripts/update-core.mjs's scratch folder (removed after each run)
+.core-build-*/
+
+# worker: local state and real tokens (also in worker/.gitignore)
+worker/node_modules/
+worker/.wrangler/
+worker/.dev.vars
+worker/.tokens.local.json*
+
+# self-hosted stack: real tokens and camera passwords
+selfhost/.env
+selfhost/cameras.json
+
+.DS_Store

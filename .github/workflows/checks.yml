@@ -1,0 +1,64 @@
+name: Checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    # weekly: new advisories appear without any commit on our side
+    - cron: '0 1 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  worker-tests:
+    name: Worker tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+      # no install: the tests use only node: built-ins and the worker source
+      - run: npm test
+        working-directory: worker
+
+  vt-core:
+    name: web/vt-core.js matches its plugin release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: 'npm'
+      - name: Use npm 11 (the lockfiles are written with it)
+        run: npm install -g npm@11
+      - run: npm ci --no-audit --no-fund
+      # rebuilds from the ref in web/vt-core.source
+      - run: node scripts/update-core.mjs
+      - name: The committed bundle is that release's
+        run: |
+          git diff --exit-code -- web/vt-core.js web/vt-core.source || {
+            echo "::error file=web/vt-core.js::web/vt-core.js isn't the build of the plugin ref in web/vt-core.source. Run node scripts/update-core.mjs <ref> and commit both files."
+            exit 1
+          }
+
+  advisories:
+    name: No high or critical advisories
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+      - name: Use npm 11 (the lockfiles are written with it)
+        run: npm install -g npm@11
+      - name: Worker lockfile (wrangler's tree)
+        run: node ../.github/scripts/audit-gate.mjs ../.github/audit-accept.toml
+        working-directory: worker
+      - name: Root lockfile (the vt-core build tools)
+        run: node .github/scripts/audit-gate.mjs .github/audit-accept.toml

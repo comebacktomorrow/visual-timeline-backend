@@ -1,0 +1,20 @@
+# Changelog
+
+## Unreleased
+
+- Split from
+  [comebacktomorrow/visual-timeline](https://github.com/comebacktomorrow/visual-timeline)
+  at
+  [324a301](https://github.com/comebacktomorrow/visual-timeline/commit/324a301721839852c97850e2309d6b10c3690ae0)
+  (v2.0.0-rc.1), keeping the history of `worker/`, `web/`, `selfhost/` and
+  `docs/API.md`, `docs/VIEWER.md`, `docs/INFINITY.md`. Earlier changes are in
+  the plugin's
+  [CHANGELOG](https://github.com/comebacktomorrow/visual-timeline/blob/main/CHANGELOG.md).
+- `web/vt-core.js` is now built from a pinned plugin release
+  (`web/vt-core.source`, `scripts/update-core.mjs`) rather than from source in
+  the same repository; CI checks it.
+- Self-host: Grafana installs the plugin from its GitHub release zip
+  (`VT_PLUGIN_VERSION`, default 2.0.0-rc.1) instead of building it from
+  source.
+- Added `docs/SITE-TOKENS.md`, a design proposal for site provisioning and
+  the upload-token lifecycle.

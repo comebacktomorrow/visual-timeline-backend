@@ -162,8 +162,9 @@
 <script>
 'use strict';
 /* Visual Timeline — standalone app. All rendering lives in the shared core
- * (vt-core.js, built from src/core.ts — the same code the Grafana panel
- * runs). This file is only chrome and glue: URL state, site chips, mode and
+ * (vt-core.js, the Grafana plugin's src/core.ts bundled — the same code the
+ * panel runs; web/vt-core.source names the plugin release, and
+ * scripts/update-core.mjs rebuilds it). This file is only chrome and glue: URL state, site chips, mode and
  * fit toggles, the time-range picker, and the within-page
  * cursor sync that stands in for Grafana's shared crosshair. */
 

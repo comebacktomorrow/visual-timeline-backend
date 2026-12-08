@@ -1,0 +1,12 @@
+# Advisories accepted by CI's advisory gate (.github/scripts/audit-gate.mjs,
+# run by the checks workflow), which fails on any high or critical advisory
+# in a package-lock.json not listed here. Keep every entry dated: when
+# ignoreUntil passes, the advisory fails the gate again and has to be looked
+# at afresh. The format is osv-scanner's.
+#
+# Nothing is accepted. An entry looks like:
+#
+# [[IgnoredVulns]]
+# id = "GHSA-xxxx-xxxx-xxxx"
+# ignoreUntil = 2027-03-02
+# reason = "why it doesn't reach the worker, and what lifts it"
