@@ -3,10 +3,11 @@
  * other site (docs/SITE-TOKENS.md, phase 1a).
  *
  * Tokens live in the KV namespace bound as SITE_TOKENS, one record per site
- * (key site:<id>), stored as SHA-256 hashes. This script is the only writer;
- * the upload worker only reads. It talks to KV through wrangler, so admin
- * auth is your Cloudflare login. Run it from the directory that holds the
- * deployed wrangler.jsonc (or pass --config).
+ * (key site:<id>), stored as SHA-256 hashes. This script and the admin Worker
+ * (admin/, through its Durable Object) write them; the upload worker only
+ * reads. Use one or the other for a site, about 90 s apart. The script talks
+ * to KV through wrangler, so admin auth is your Cloudflare login. Run it from
+ * the directory that holds the deployed wrangler.jsonc (or pass --config).
  *
  *   node scripts/sites.mjs list
  *   node scripts/sites.mjs add <site> [--label x] [--device d]
@@ -30,55 +31,28 @@
  * first, rather than building on a stale record and losing a token.
  */
 import { spawnSync } from 'node:child_process';
-import { randomBytes, createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { pathToFileURL } from 'node:url';
+import {
+  ID_RE, LEGACY_MARKER, MAX_SITE_TOKENS, MAX_DEVICE_TOKENS, DAY, SitesError,
+  keyOf, sha256, newToken, newId, checkSite, parseDuration, parseRecord, finish,
+  addChange, rotateChange, revokeChange, listRow,
+} from '../lib/site-records.mjs';
 
-export const ID_RE = /^[a-z0-9][a-z0-9_-]{0,62}$/;
-export const LEGACY_MARKER = 'meta:legacy-retired';
-export const MAX_SITE_TOKENS = 5;
-export const MAX_DEVICE_TOKENS = 100;
-const DAY = 864e5;
+export { ID_RE, LEGACY_MARKER, MAX_SITE_TOKENS, MAX_DEVICE_TOKENS, SitesError, newToken, newId, checkSite, parseDuration };
+
 /* how long KV may serve an overwritten value (measured 29–52 s; Cloudflare
  * documents up to 60 s), plus a margin */
 export const KV_SETTLE_MS = 90e3;
 
-export class SitesError extends Error {}
-
-const keyOf = (site) => 'site:' + site;
-const sha256 = (s) => createHash('sha256').update(s).digest('hex');
-export const newToken = () => randomBytes(24).toString('hex');
-export const newId = () => 'k' + randomBytes(4).toString('hex');
-
-export function checkSite(site) {
-  if (typeof site !== 'string' || !ID_RE.test(site)) {
-    throw new SitesError(`bad site id ${JSON.stringify(site)}: lowercase letters, digits, - and _, at most 63, not starting with - or _`);
-  }
-}
-
-/* "7d", "24h", "30m", "90s", "0" → ms */
-export function parseDuration(s) {
-  const m = /^(\d+)([dhms]?)$/.exec(String(s).trim());
-  if (!m) {throw new SitesError(`bad duration ${JSON.stringify(s)}: use e.g. 7d, 24h, 30m or 0`);}
-  return Number(m[1]) * { d: DAY, h: 3600e3, m: 60e3, s: 1e3, '': 1e3 }[m[2]];
-}
-
-function parseRecord(raw, site) {
-  if (raw === null || raw === undefined) {return null;}
-  let rec;
-  try { rec = JSON.parse(raw); } catch { rec = null; }
-  if (!rec || typeof rec !== 'object' || !Array.isArray(rec.tokens)) {
-    throw new SitesError(`site ${site}: the KV record isn't a {tokens: [...]} object; fix it by hand before changing it`);
-  }
-  return rec;
-}
-
 /* The core, with KV, the journal and the clock injected (tests use fakes).
  *   kv:      { get(key) → string|null, put(key, string), list(prefix) → [key] }
  *   journal: { get(site) → {rev, at}|undefined, set(site, {rev, at}) }
+ * The record rules themselves are in lib/site-records.mjs, shared with the
+ * admin Worker.
  */
 export function sites({ kv, journal, now = () => Date.now(), by = 'operator' }) {
   async function read(site) {
@@ -101,25 +75,10 @@ export function sites({ kv, journal, now = () => Date.now(), by = 'operator' }) 
         'Something else changed or removed it; check with `list`, then pass --force to write anyway');
     }
     const t = now();
-    const next = mutate(record, t);
-    next.tokens = next.tokens.filter((tok) => tok.expires === undefined || tok.expires > t);
-    const siteTokens = next.tokens.filter((tok) => !tok.device).length;
-    const deviceTokens = next.tokens.length - siteTokens;
-    if (siteTokens > MAX_SITE_TOKENS) {throw new SitesError(`site ${site} would have ${siteTokens} site tokens; at most ${MAX_SITE_TOKENS}. Revoke one first`);}
-    if (deviceTokens > MAX_DEVICE_TOKENS) {throw new SitesError(`site ${site} would have ${deviceTokens} device tokens; at most ${MAX_DEVICE_TOKENS}`);}
-    next.rev = rev + 1;
-    next.updated = t;
+    const next = finish(site, mutate(record, t), rev, t);
     await kv.put(keyOf(site), JSON.stringify(next));
     journal.set(site, { rev: next.rev, at: t });
     return next;
-  }
-
-  function mint(t, { label, device, by: who = by }) {
-    const token = newToken();
-    const entry = { id: newId(), sha256: sha256(token), created: t, by: who };
-    if (label) {entry.label = String(label);}
-    if (device) {checkSite(device); entry.device = device;}
-    return { token, entry };
   }
 
   return {
@@ -132,46 +91,23 @@ export function sites({ kv, journal, now = () => Date.now(), by = 'operator' }) 
           'a KV record for a site that is still only in the map would refuse its devices. Finish the migration, then add');
       }
       if (await read(site)) {throw new SitesError(`site ${site} already exists; use rotate to give it another token`);}
-      let minted;
-      const record = await write(site, (_rec, t) => {
-        minted = mint(t, { label: label || 'initial', device });
-        return { tokens: [minted.entry] };
-      });
-      return { site, id: minted.entry.id, token: minted.token, rev: record.rev };
+      const out = {};
+      const record = await write(site, addChange(site, { label, device, by }, out));
+      return { site, id: out.id, token: out.token, rev: record.rev };
     },
 
     async rotate(site, { overlap = 7 * DAY, label, device, force } = {}) {
       checkSite(site);
-      let minted;
-      const expiring = [];
-      const record = await write(site, (rec, t) => {
-        if (!rec) {throw new SitesError(`site ${site} has no KV record; add it (or import it) first`);}
-        const until = t + overlap;
-        const same = (tok) => (device ? tok.device === device : !tok.device);
-        const tokens = rec.tokens.map((tok) => {
-          if (!same(tok)) {return tok;}
-          expiring.push(tok.id);
-          return tok.expires <= until ? tok : { ...tok, expires: until };
-        });
-        minted = mint(t, { label: label || 'rotated', device });
-        return { ...rec, tokens: [...tokens, minted.entry] };
-      }, { force });
-      return { site, id: minted.entry.id, token: minted.token, rev: record.rev, expiring };
+      const out = {};
+      const record = await write(site, rotateChange(site, { overlap, label, device, by }, out), { force });
+      return { site, id: out.id, token: out.token, rev: record.rev, expiring: out.expiring };
     },
 
     async revoke(site, { id, force } = {}) {
       checkSite(site);
-      let removed;
-      const record = await write(site, (rec) => {
-        if (id) {
-          if (!rec || !rec.tokens.some((t) => t.id === id)) {throw new SitesError(`site ${site} has no token ${id}`);}
-          removed = [id];
-          return { ...rec, tokens: rec.tokens.filter((t) => t.id !== id) };
-        }
-        removed = rec ? rec.tokens.map((t) => t.id) : [];
-        return { ...(rec || {}), tokens: [] };   // emptied, never deleted (§1)
-      }, { force });
-      return { site, removed, revoked: record.tokens.length === 0, rev: record.rev };
+      const out = {};
+      const record = await write(site, revokeChange(site, { id }, out), { force });
+      return { site, removed: out.removed, revoked: record.tokens.length === 0, rev: record.rev };
     },
 
     async import(map) {
@@ -200,14 +136,7 @@ export function sites({ kv, journal, now = () => Date.now(), by = 'operator' }) 
       const rows = [];
       for (const key of keys) {
         const site = key.slice('site:'.length);
-        const rec = await read(site);
-        rows.push({
-          site,
-          rev: rec ? rec.rev : undefined,
-          revoked: !rec || rec.tokens.length === 0,
-          tokens: (rec ? rec.tokens : []).map(({ id, label, device, created, expires, by: who }) =>
-            ({ id, label, device, created, expires, by: who })),   // never the hash
-        });
+        rows.push(listRow(site, await read(site)));
       }
       return { legacyRetired: (await kv.get(LEGACY_MARKER)) !== null, sites: rows };
     },

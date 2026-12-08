@@ -1,6 +1,8 @@
 # Design: site provisioning and the upload-token lifecycle
 
-Status: **proposal, awaiting approval.** Nothing here is built or deployed.
+Status: **phase 1a built and in use** (`worker/scripts/sites.mjs`). **Phase 1b:
+a first slice is built, not deployed** (`worker/admin/`, see "Phase 1b, first
+slice" in §3). The rest of phase 1b, and phases 2 to 4, are proposals.
 
 ## Problem
 
@@ -198,6 +200,23 @@ upload host.
 **Admin page.** A static page served by the admin Worker, listing sites and
 offering add, rotate and revoke. It is SSO-protected by the same Access
 application and needs no client-side secret.
+
+**Phase 1b, first slice (built, Dec 2026).** Brought forward so sites can be
+created from a browser before an orchestrator exists. In `worker/admin/`:
+
+- the admin Worker on its own hostname, the `SiteRegistry` Durable Object
+  (serialised writes, authoritative copy, audit log), and the admin page;
+- the API above minus `POST /api/import`, with the same paths and answers;
+- the `Cf-Access-Jwt-Assertion` check (team keys, `aud`, `iss`, expiry) and
+  `ADMIN_PRINCIPALS`, refusing everything while either is unset;
+- the record rules shared with the script (`worker/lib/site-records.mjs`).
+
+Not yet: roles other than admin and site scopes (every listed principal is
+an admin; other roles are refused), service tokens for an orchestrator,
+`Idempotency-Key`, `POST /api/import`, and moving the script onto the API.
+Until then the script and the page both write KV; the rule is one tool per
+site at a time, with about 90 s between them (the registry adopts a newer
+KV revision, the script's journal knows only its own writes).
 
 ## 4. The security lifecycle
 

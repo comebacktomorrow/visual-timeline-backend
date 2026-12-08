@@ -256,6 +256,120 @@ matched (`upload accepted`), why one was refused (`upload refused` with
 `reason`: `no-site`, `bad-token`, `expired` or `revoked`), and when a site
 used the legacy map. Never a token or a hash.
 
+### Optional: the admin page (site tokens from a browser)
+
+`admin/` is a second, separate Worker: a page and a JSON API to list sites
+and to add, rotate and revoke their upload tokens, without `wrangler` or the
+command line. It writes the same `SITE_TOKENS` records as
+`scripts/sites.mjs` (the record rules are shared, in `lib/site-records.mjs`),
+so the upload Worker, players and uploading clients need no change. This is
+the first slice of phase 1b in [docs/SITE-TOKENS.md](../docs/SITE-TOKENS.md)
+§3–§4; roles, site scopes, orchestrator service tokens and idempotency keys
+come later.
+
+- **Its own hostname, behind Cloudflare Access.** The whole host is an Access
+  application, and the Worker *also* checks every request's
+  `Cf-Access-Jwt-Assertion` JWT (signature against your team's keys, the
+  application's audience, the issuer, expiry) and the signed-in email against
+  `ADMIN_PRINCIPALS`. Until `ACCESS_TEAM_DOMAIN`, `ACCESS_AUD` and
+  `ADMIN_PRINCIPALS` are all set, it refuses every request, the page
+  included. There is no admin secret in its code or config.
+- **One Durable Object for every write.** `SiteRegistry` (one instance)
+  applies changes one at a time and keeps the authoritative copy of each
+  record, so two quick changes to a site can't lose each other even though KV
+  can serve an overwritten value for up to a minute. It writes KV first, then
+  its own copy, so a failed KV write hands out no token. It seeds itself from
+  KV: sites the script created are picked up, and a KV record with a newer
+  revision than its own wins.
+- **Tokens shown once.** Add and rotate return the new token once
+  (`Cache-Control: no-store`); the page shows it in a dialog with a copy
+  button and forgets it on close. Only the hash is stored.
+- **Revoke empties, never deletes.** Revoking a site leaves `{"tokens": []}`.
+- **An audit log.** Every write is a log line and an entry in the Durable
+  Object under `audit:<13-digit ms>:<random>` (newest first at
+  `/api/audit`): who, what, which site and token ids, the revision, the
+  caller's IP. Never a token, a hash or the JWT.
+
+| Method and path | Does |
+| --- | --- |
+| `GET /` | The admin page. |
+| `GET /api/sites` | Every site: token ids, labels, devices, created, expires, by. Never tokens or hashes. |
+| `GET /api/sites/{site}` | One site. |
+| `POST /api/sites/{site}` `{label?, device?}` | Creates the site with its first token; `409` if it exists. Returns `{id, token}` once. |
+| `POST /api/sites/{site}/tokens` `{overlap?, label?, device?}` | Rotates: a new token, and the existing site tokens (or that device's) expire after `overlap` (`7d` default, `24h`, `0` = now). Returns `{id, token}` once. |
+| `DELETE /api/sites/{site}/tokens/{id}` | Revokes one token. |
+| `POST /api/sites/{site}/revoke` | Revokes the site (empties the record). |
+| `GET /api/audit?site=&since=&limit=` | The audit log, newest first. |
+
+Writes must be same-origin `application/json` requests, so another site's
+page can't drive the API through an admin's browser. A change reaches every
+upload within about 90 s; confirm a new token with the bodyless probe (`411`,
+`node scripts/sites.mjs probe <site> --token-file <f>`) before handing it to
+devices. Adding a site is refused until the legacy map is retired, as with
+the script.
+
+**Set it up** (the order keeps it closed throughout: unconfigured, it refuses
+everything):
+
+1. Put the `SITE_TOKENS` namespace id (the one the upload Worker binds) in
+   `admin/wrangler.jsonc`, or in a copy of it at
+   `admin/wrangler.local.jsonc` (git-ignored, next to the original so its
+   paths still resolve) and pass that to `-c` below. Then deploy from
+   `worker/`:
+
+   ```bash
+   npx wrangler deploy -c admin/wrangler.jsonc
+   ```
+
+   It is served at `visual-timeline-admin.<your-subdomain>.workers.dev` and
+   answers `503` to everything for now. Version preview URLs are off
+   (`preview_urls: false`): they are other hostnames, outside the Access
+   application.
+
+2. Put the hostname behind Access. Either turn on Cloudflare Access for the
+   Worker's `workers.dev` route in the dashboard (Workers & Pages → the
+   Worker → Settings → Domains & Routes), which creates the Access
+   application for you, or create it in Zero Trust → Access → Applications →
+   Add an application → Self-hosted, with the Worker's whole hostname (no
+   path). Give it an **Allow** policy that includes only the admins' emails.
+
+3. Note the application's **Audience (AUD) tag** (on the application's
+   overview) and your **team domain**, `https://<team>.cloudflareaccess.com`
+   (Zero Trust → Settings).
+
+4. Set the three settings, as `vars` in your copy of the config or as
+   secrets, and deploy again:
+
+   ```bash
+   npx wrangler secret put ACCESS_TEAM_DOMAIN -c admin/wrangler.jsonc   # https://<team>.cloudflareaccess.com
+   npx wrangler secret put ACCESS_AUD -c admin/wrangler.jsonc           # the AUD tag
+   npx wrangler secret put ADMIN_PRINCIPALS -c admin/wrangler.jsonc     # ["admin-a@example.com"]
+   ```
+
+   `ADMIN_PRINCIPALS` is a JSON array of emails, or the design's map
+   `{"<email>": {"role": "admin"}}`. Only admins exist in this slice; an entry
+   with any other role is refused. Changing the list is redeploying (or
+   re-putting) it; changing who may sign in at all is the Access policy.
+
+5. Check it: open the hostname and sign in; the page shows "Signed in as
+   …". Without a session, `curl -s -o /dev/null -w '%{http_code}\n'
+   https://<host>/api/sites` must not be `200` (Access answers with a
+   redirect to its login, and the Worker refuses anything without a valid
+   JWT with `403`). `wrangler tail -c admin/wrangler.jsonc` shows `admin
+   refused` with a reason (never the JWT) for each refusal.
+
+**The page and the script together.** Use one tool per site at a time. The
+registry adopts a record the script wrote once KV shows its newer revision,
+and the script's journal only knows its own writes, so after changing a site
+with one, wait about 90 s before changing the same site with the other. A
+hand edit (`wrangler kv key put`) follows the same rule and, as always,
+empties a record rather than deleting it. Moving the script onto this API is
+a later step.
+
+**Locally,** `wrangler dev -c admin/wrangler.jsonc` refuses every request,
+because nothing local signs Access JWTs; `npm test` covers the Worker with a
+locally signed JWT, a fake KV and a fake Durable Object.
+
 ### Optional: images straight from R2 (presigned links)
 
 By default the worker serves every image itself, at `/frame/…`: one worker
