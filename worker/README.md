@@ -86,7 +86,9 @@ These are contract tests for the API, run against the Worker in Node with an
 in-memory bucket. They don't need a Cloudflare account.
 `test/site-tokens.test.js` covers write auth with KV site tokens, and
 `test/sites.test.js` the `scripts/sites.mjs` core against a KV that serves
-overwritten values late, as the real one does.
+overwritten values late, as the real one does. `test/admin.test.js` covers
+the admin Worker, and `test/viewer.test.js` the standalone viewer behind
+Access, both with locally signed Access JWTs.
 
 ## Deploy to Cloudflare
 
@@ -304,6 +306,10 @@ come later.
 | `POST /api/sites/{site}/revoke` | Revokes the site (empties the record). |
 | `GET /api/audit?site=&since=&limit=` | The audit log, newest first. |
 
+Anyone Access lets in who isn't in `ADMIN_PRINCIPALS` gets `403` from all of
+these, and `GET /` sends them to the standalone viewer when it is set up
+(below).
+
 Writes must be same-origin `application/json` requests, so another site's
 page can't drive the API through an admin's browser. A change reaches every
 upload within about 90 s; confirm a new token with the bodyless probe (`411`,
@@ -334,7 +340,9 @@ everything):
    Worker → Settings → Domains & Routes), which creates the Access
    application for you, or create it in Zero Trust → Access → Applications →
    Add an application → Self-hosted, with the Worker's whole hostname (no
-   path). Give it an **Allow** policy that includes only the admins' emails.
+   path). Give it an **Allow** policy that includes only the admins' emails
+   (and, if this host serves the standalone viewer, the viewers': see
+   below).
 
 3. Note the application's **Audience (AUD) tag** (on the application's
    overview) and your **team domain**, `https://<team>.cloudflareaccess.com`
@@ -351,7 +359,7 @@ everything):
 
    `ADMIN_PRINCIPALS` is a JSON array of emails, or the design's map
    `{"<email>": {"role": "admin"}}`. Only admins exist in this slice; an entry
-   with any other role is refused. Changing the list is redeploying (or
+   with any other role is not an admin. Changing the list is redeploying (or
    re-putting) it; changing who may sign in at all is the Access policy.
 
 5. Check it: open the hostname and sign in; the page shows "Signed in as
@@ -372,6 +380,53 @@ a later step.
 **Locally,** `wrangler dev -c admin/wrangler.jsonc` refuses every request,
 because nothing local signs Access JWTs; `npm test` covers the Worker with a
 locally signed JWT, a fake KV and a fake Durable Object.
+
+#### The standalone viewer behind Access
+
+The admin Worker can also serve the standalone viewer (`web/app.html`, see
+[docs/VIEWER.md](../docs/VIEWER.md)) on its Access-protected host. The page,
+its API calls and its images are all on that host, so the browser's Access
+cookie authorizes every request and **no viewer key is in any address**:
+nothing to leak through history, bookmarks or pasted links.
+
+- **Who may look is the Access policy.** Anyone it lets in (a verified
+  `Cf-Access-Jwt-Assertion` with an email) gets the viewer and every site.
+  `ADMIN_PRINCIPALS` still decides who gets the admin page and API, so adding
+  a viewer to the Access policy gives them the viewer and a `403` for
+  everything else; `/` sends them to `/app.html`.
+- **What it serves:** `GET /app.html`, `/vt-core.js` and the data reads
+  (`/sources`, `/frames`, `/states`, `/frame/…`) with the same answers as the
+  upload Worker, read straight from the frames bucket. Nothing else from
+  `web/`, and no writes: `/upload`, `/declare` and `/reindex` aren't routes
+  here. A viewer key (`?k=`, Bearer) is neither needed nor accepted. The page
+  is sent with a Content-Security-Policy that keeps every load on this host,
+  and can't be framed.
+- **Unchanged elsewhere:** the upload Worker, its viewer token and its pages
+  stay as they are. Grafana keeps reading with the viewer token on the
+  server. Unattended screens can't sign in to Access, so they keep a
+  site-scoped `?k=` link on the upload Worker (or Grafana in kiosk mode), and
+  the iframe embed (`index.html`) stays there too.
+
+**Turn it on** (it's off until both bindings exist):
+
+1. In your copy of `admin/wrangler.jsonc`, set the `FRAMES` bucket to the
+   upload Worker's `bucket_name`, keep the `assets` block as it is
+   (`run_worker_first: true` puts every request through the Access check
+   first), and copy the upload Worker's `RETENTION_DAYS` and
+   `RETENTION_DAYS_HI` into `vars`, so deleted history reads as "no data".
+   Leave `IMG_BASE`, `PUBLIC_URL`, `IMG_DELIVERY` and `IMG_SIGN_KEY` unset
+   here, so image URLs stay on this host. The binding can write to the bucket,
+   as every R2 binding can, but this Worker has no code path that does.
+2. Deploy again (`npx wrangler deploy -c admin/wrangler.local.jsonc`).
+3. Add the viewers to the Access application's Allow policy (emails, an
+   email domain or an identity-provider group).
+4. Check it: sign in as a viewer and open `https://<host>/` (it lands on
+   `/app.html`, showing frames rather than "demo data"); `/api/sites` must
+   answer `403` for them. Without a session, `/sources` must not be `200`.
+
+An Access session ends after the application's session duration; the page
+then can't load new frames until it is reloaded and the person signs in
+again.
 
 ### Optional: images straight from R2 (presigned links)
 

@@ -529,16 +529,14 @@ phases 1a–3 needs to change to leave room for it.
   `sites add` (later one API call or admin page action).
 - The orchestrator's side: calling the API, delivering tokens, scheduled
   rotation.
-- **The standalone viewer behind Access.** Today `index.html` and `app.html`
-  are served by the upload Worker on its own host and read with a viewer
-  token passed as `?k=` in the page address, so the key lands in browser
-  history, bookmarks and pasted links. With phase 1b's Access application and
-  JWT check in place, the viewer can move to its own hostname behind Access.
-  Page, API calls and images would all be on that host, so the browser
-  carries the Access cookie and no key is in the URL. The read path accepts
-  either a verified Access JWT or the viewer token, so Grafana's server-side
-  reads are unchanged. Unattended screens can't sign in and a browser can't
-  send service-token headers, so they keep a site-scoped `?k=` link or use
-  Grafana in kiosk mode.
+- **The standalone viewer behind Access: built (8 Dec 2026), not yet
+  deployed.** Rather than a hostname of its own, `app.html` is served by the
+  admin Worker on its existing Access host, with the data reads, so no key is
+  in the page address. Who may look is the Access policy (every signed-in
+  person sees every site); `ADMIN_PRINCIPALS` still gates the admin page and
+  API. The JWT check moved to `worker/lib/access-jwt.mjs`. The upload Worker
+  is unchanged: Grafana reads there with the viewer token, and unattended
+  screens, which can't sign in, keep a site-scoped `?k=` link. See "The
+  standalone viewer behind Access" in `worker/README.md`.
 - Viewer tokens (`VIEWER_TOKEN`) have the same whole-map shape. The same record
   format and admin surfaces could carry them later.

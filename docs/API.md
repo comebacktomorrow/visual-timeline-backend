@@ -376,6 +376,18 @@ three env vars, composable per deployment:
 Default-private posture: set `VIEWER_TOKEN` + `IMG_SIGN_KEY`, leave
 `IMG_BASE` unset.
 
+**Cloudflare Access (the standalone viewer).** The reference admin Worker
+(`worker/admin/`) can serve `web/app.html` and the same data reads on its own
+hostname behind a Cloudflare Access application. There, a read is authorized
+by a verified `Cf-Access-Jwt-Assertion` (the Access team's signing keys, the
+application's audience, issuer and expiry, and an email) instead of the
+viewer token, and covers every site; who may sign in is the Access policy.
+Image URLs are built on that host, unsigned, so the browser's Access cookie
+authorizes them as well. The upload Worker's own host is unchanged: it
+accepts no JWT, and Grafana and unattended screens keep using the viewer
+token there. See [worker/README.md](../worker/README.md), "The standalone
+viewer behind Access".
+
 ## Retention (reference worker)
 
 - **`RETENTION_DAYS`** — keep that many days of frames; older ones are
@@ -413,12 +425,15 @@ with a proxy route that added the token; 2.0 removes it, #126.)
   one viewers' browsers can reach, or the worker must set `PUBLIC_URL`.
 
 An API with open reads needs no token. The standalone app (`web/app.html`)
-still takes a viewer key, because it has no server side to hide one in;
-give it a dedicated, revocable viewer token per consumer.
+has no server side to hide a key in, so on the upload Worker it takes one in
+the address (`?k=`): give it a dedicated, revocable viewer token per
+consumer. For people, serve it from the admin Worker behind Access instead
+(above): they sign in, and no key is in the address.
 
-(The other conceivable flow, browser SSO à la Cloudflare Access in front of
-the worker, is a poor fit for panels: it needs cross-origin cookies and
-CORS-with-credentials, and it breaks the wildcard-CORS embed story.)
+(Access in front of the API that *panels* read is a poor fit: it needs
+cross-origin cookies and CORS-with-credentials, and it breaks the
+wildcard-CORS embed story. That's why only the standalone viewer, whose
+page, API calls and images share one origin, sits behind Access.)
 
 ## Try it with curl
 

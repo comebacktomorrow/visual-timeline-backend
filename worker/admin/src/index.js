@@ -6,10 +6,23 @@
  * audit log. The upload Worker only reads them, and is unchanged.
  *
  * The whole hostname sits behind a Cloudflare Access application, and every
- * request, the page included, must also carry a valid Access JWT for an
- * email in ADMIN_PRINCIPALS (access.js). Unconfigured = everything refused.
+ * request, the page included, must also carry a valid Access JWT
+ * (access.js). The admin page and API are for emails in ADMIN_PRINCIPALS
+ * only. Unconfigured = everything refused.
  *
- *   GET    /                                 the admin page
+ * It also serves the standalone viewer (web/app.html) to anyone the Access
+ * application lets in, admin or not, when the frames bucket (FRAMES) and the
+ * web assets (ASSETS) are bound. Page, API calls and images are all on this
+ * host, so the browser's Access cookie authorizes them and no viewer key is
+ * in any address. Every signed-in person sees every site: who may look is
+ * decided by the Access policy. Grafana, players and unattended screens keep
+ * reading from the upload Worker with the viewer token, unchanged.
+ *
+ *   GET    /app.html, /vt-core.js            the standalone viewer
+ *   GET    /sources, /frames, /states,       its data reads, as on the upload
+ *          /frame/{variant}/{site}/…         Worker (docs/API.md)
+ *
+ *   GET    /                                 the admin page (anyone else: to /app.html)
  *   GET    /api/me                           {principal}
  *   GET    /api/sites                        every site (ids, labels, dates; never tokens or hashes)
  *   GET    /api/sites/{site}                 one site
@@ -25,6 +38,7 @@
 import { verifyAccess } from './access.js';
 import { PAGE_HTML, PAGE_JS, PAGE_CSS } from './page.js';
 import { ID_RE, DEFAULT_OVERLAP, parseDuration, SitesError } from '../../lib/site-records.mjs';
+import { isReadPath, handleRead } from '../../src/index.js';
 
 export { SiteRegistry } from './registry.js';
 
@@ -39,9 +53,14 @@ const SECURITY = {
 };
 const CSP = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; " +
   "base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+/* app.html keeps its script and styles inline, and the core draws with
+ * inline styles; everything it loads is on this host */
+const VIEWER_CSP = "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; " +
+  "connect-src 'self'; img-src 'self' data: blob:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+const VIEWER_FILES = new Set(['/app.html', '/vt-core.js']);
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
     try {
       const who = await verifyAccess(request, env);
@@ -49,6 +68,15 @@ export default {
         console.warn(JSON.stringify({ msg: 'admin refused', reason: who.reason, path: url.pathname,
           ...(who.principal ? { principal: who.principal } : {}) }));
         return text(who.status === 503 ? 'admin is not available' : 'forbidden', who.status === 503 ? 503 : 403);
+      }
+      const viewed = await viewer(request, env, ctx, url);
+      if (viewed) {return viewed;}
+      if (!who.admin) {
+        if (request.method === 'GET' && url.pathname === '/' && viewerEnabled(env)) {
+          return new Response(null, { status: 302, headers: { location: '/app.html', ...SECURITY } });
+        }
+        console.warn(JSON.stringify({ msg: 'admin refused', reason: 'not in ADMIN_PRINCIPALS', path: url.pathname, principal: who.principal }));
+        return text('forbidden', 403);
       }
       if (request.method === 'GET' && !url.pathname.startsWith('/api/')) {return page(url.pathname);}
       if (!url.pathname.startsWith('/api/')) {return text('not found', 404);}
@@ -65,6 +93,32 @@ export default {
     }
   },
 };
+
+/* ---------------- the standalone viewer ---------------- */
+
+const viewerEnabled = (env) => Boolean(env.FRAMES && env.ASSETS);
+
+/* The viewer's page, script and data reads, for anyone signed in, or null
+ * when the request isn't one (or the viewer isn't set up here). Reads are
+ * for every site ({sites: null}); a viewer key (?k=, Bearer) is neither
+ * needed nor looked at. */
+async function viewer(request, env, ctx, url) {
+  if (request.method !== 'GET' || !viewerEnabled(env)) {return null;}
+  if (VIEWER_FILES.has(url.pathname)) {
+    const res = await env.ASSETS.fetch(new Request(new URL(url.pathname, url.origin)));
+    const html = url.pathname.endsWith('.html');
+    const headers = { ...SECURITY, 'content-type': res.headers.get('content-type') || (html ? 'text/html; charset=utf-8' : 'text/javascript; charset=utf-8') };
+    if (html) {headers['content-security-policy'] = VIEWER_CSP;} else {headers['cache-control'] = 'no-cache';}
+    return new Response(res.body, { status: res.status, headers });
+  }
+  if (!isReadPath(url.pathname)) {return null;}
+  const res = await handleRead(url, env, ctx, { sites: null });
+  // same-origin only: none of the upload Worker's CORS headers
+  const out = new Response(res.body, res);
+  for (const h of [...out.headers.keys()]) {if (h.startsWith('access-control-')) {out.headers.delete(h);}}
+  for (const [h, v] of Object.entries(SECURITY)) {if (h !== 'cache-control') {out.headers.set(h, v);}}
+  return out;
+}
 
 /* A browser page on another origin can't make these calls: writes must be
  * same-origin JSON (a cross-site form can't send application/json without a

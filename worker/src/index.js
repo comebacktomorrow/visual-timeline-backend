@@ -123,18 +123,13 @@ export default {
       if (url.pathname === '/upload' && request.method === 'POST') {return await handleUpload(request, env, ctx);}
       if (url.pathname === '/declare' && request.method === 'POST') {return await handleDeclare(request, env);}
       if (url.pathname === '/reindex' && request.method === 'POST') {return await handleReindex(request, env, url);}
-      const isData = url.pathname === '/sources' || url.pathname === '/kiosks' || url.pathname === '/states' ||
-                     url.pathname === '/frames' || url.pathname.startsWith('/frame/');
-      if (isData && request.method === 'GET') {
+      if (isReadPath(url.pathname) && request.method === 'GET') {
         // viewer auth: when VIEWER_TOKEN is set, all data reads require it
         // (Bearer for API calls; ?k= accepted on /frame/ image URLs only).
         // Unset = closed, unless OPEN_READS=1 opens reads (dev/demo).
         const viewer = await viewerFor(request, env, url);
         if (!viewer) {return json({ error: 'unauthorized' }, 401);}
-        if (url.pathname === '/frames') {return await handleFrames(url, env, ctx, viewer);}
-        if (url.pathname === '/states') {return await handleStates(url, env, ctx, viewer);}
-        if (url.pathname.startsWith('/frame/')) {return await handleFrame(url, env, ctx, viewer);}
-        return await handleSources(url, env, ctx, viewer);   // /kiosks = deprecated alias
+        return await handleRead(url, env, ctx, viewer);
       }
       return env.ASSETS.fetch(request);
     } catch (err) {
@@ -143,6 +138,24 @@ export default {
     }
   },
 };
+
+/* The data reads: GET only, all behind read auth. */
+export function isReadPath(path) {
+  return path === '/sources' || path === '/kiosks' || path === '/states' ||
+    path === '/frames' || path.startsWith('/frame/');
+}
+
+/* A data read (isReadPath) for a viewer already authorized as {sites}: on
+ * this Worker's own host by viewerFor, and on the admin Worker's host by the
+ * Access JWT (worker/admin, the standalone viewer behind Access). Image URLs
+ * are built on the host the request came to, unless IMG_BASE, PUBLIC_URL or
+ * IMG_DELIVERY say otherwise. */
+export async function handleRead(url, env, ctx, viewer) {
+  if (url.pathname === '/frames') {return handleFrames(url, env, ctx, viewer);}
+  if (url.pathname === '/states') {return handleStates(url, env, ctx, viewer);}
+  if (url.pathname.startsWith('/frame/')) {return handleFrame(url, env, ctx, viewer);}
+  return handleSources(url, env, ctx, viewer);   // /kiosks = deprecated alias
+}
 
 function json(body, status = 200, extra = {}) {
   return new Response(JSON.stringify(body), {
