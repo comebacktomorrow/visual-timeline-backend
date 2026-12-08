@@ -47,6 +47,12 @@
  * Rows carry url_hi, the hi-res frame nearest each one, when the source
  * uploads a hi variant.
  *
+ * Site tokens (optional, docs/SITE-TOKENS.md): with a KV namespace bound as
+ * SITE_TOKENS, write auth reads the site's record (key site:<id>, hashed
+ * tokens) from KV, and UPLOAD_TOKENS is consulted only for sites KV has no
+ * record of. The worker never writes that namespace: worker/scripts/sites.mjs
+ * does. Without the binding, write auth is UPLOAD_TOKENS alone, as before.
+ *
  * R2 layout: {variant}/{site}/{source}/{epoch-ms}.jpg  (epoch cadence-aligned),
  *            index.json — source registry {sites: {site: {source: {cadence,
  *            hiCadence, location, timezone, history: [{since, variant, cadence}]}}}},
@@ -310,13 +316,110 @@ function own(obj, key) {
   return obj && typeof obj === 'object' && Object.hasOwn(obj, key) ? obj[key] : undefined;
 }
 
+/* Write auth for one site: the request's bearer token against that site's
+ * tokens. With SITE_TOKENS bound, a site that has a KV record is decided by
+ * that record alone (an empty one is revoked); UPLOAD_TOKENS is the fallback
+ * for sites KV has never heard of. The answer on the wire is the same 401
+ * either way; the logs (once per isolate per site and outcome, never a
+ * token) say why, so "never provisioned" reads differently from "wrong token". */
 async function authorize(request, env, site) {
+  const got = (request.headers.get('authorization') || '').replace(/^Bearer\s+/i, '');
+  if (env.SITE_TOKENS) {
+    const record = await siteRecord(env.SITE_TOKENS, site);
+    if (record) {return recordAccepts(record, site, got);}
+  }
   let tokens;
   try { tokens = JSON.parse(env.UPLOAD_TOKENS || '{}'); } catch { tokens = {}; }
   const expected = own(tokens, site);
-  const got = (request.headers.get('authorization') || '').replace(/^Bearer\s+/i, '');
-  if (typeof expected !== 'string' || !expected || !got) {return false;}
-  return timingSafeEqual(expected, got);
+  const ok = typeof expected === 'string' && !!expected && !!got && (await timingSafeEqual(expected, got));
+  // without SITE_TOKENS, nothing new is logged: behaviour is exactly as before
+  if (env.SITE_TOKENS) {
+    if (ok) {authLog('log', 'upload token from UPLOAD_TOKENS (legacy fallback)', site);}
+    else {authLog('warn', 'upload refused', site, { reason: typeof expected === 'string' && expected ? 'bad-token' : 'no-site' });}
+  }
+  return ok;
+}
+
+/* ---------------- site tokens in KV (SITE_TOKENS) ---------------- */
+
+/* A site's record, memoised per isolate for SITE_RECORD_TTL so an upload
+ * costs a KV read only every half minute per site. KV itself can serve a
+ * value up to about a minute old, so a change reaches every edge within
+ * about 90 s. A missing record is memoised too; a failed read is not, and
+ * throws (a 500), rather than falling through to UPLOAD_TOKENS, which could
+ * bring back a site that KV has revoked. Keyed by the namespace binding, so
+ * two deployments (or tests) never share entries. */
+const SITE_RECORD_TTL = 30 * 1000;
+const siteRecords = new WeakMap();
+async function siteRecord(ns, site) {
+  let memo = siteRecords.get(ns);
+  if (!memo) {memo = new Map(); siteRecords.set(ns, memo);}
+  const hit = memo.get(site);
+  if (hit && Date.now() - hit.at < SITE_RECORD_TTL) {return hit.record;}
+  const raw = await ns.get('site:' + site);
+  const record = raw === null || raw === undefined ? null : parseSiteRecord(raw, site);
+  if (memo.size > 1000) {memo.clear();}
+  memo.set(site, { at: Date.now(), record });
+  return record;
+}
+
+/* {tokens: [{id, sha256, expires?}]} from the stored JSON. A record that is
+ * there but can't be read refuses everything (an empty record) and says so:
+ * it must not fall through to UPLOAD_TOKENS. Malformed token entries are
+ * dropped the same way. */
+const SHA256_HEX = /^[0-9a-f]{64}$/;
+function parseSiteRecord(raw, site) {
+  let rec;
+  try { rec = typeof raw === 'string' ? JSON.parse(raw) : raw; } catch { rec = null; }
+  const list = rec && typeof rec === 'object' && Array.isArray(rec.tokens) ? rec.tokens : null;
+  if (!list) {
+    authLog('error', 'SITE_TOKENS record unreadable: refusing the site', site);
+    return { tokens: [] };
+  }
+  const tokens = list.filter((t) => t && typeof t === 'object' && typeof t.id === 'string' &&
+    typeof t.sha256 === 'string' && SHA256_HEX.test(t.sha256) &&
+    (t.expires === undefined || Number.isFinite(t.expires)));
+  if (tokens.length !== list.length) {authLog('error', 'SITE_TOKENS record has malformed tokens: ignoring them', site);}
+  return { tokens };
+}
+
+/* The bearer token's hash against every token in the record, without
+ * stopping at a match, so the time taken doesn't say which one matched. */
+async function recordAccepts(record, site, got) {
+  if (!record.tokens.length) {authLog('warn', 'upload refused', site, { reason: 'revoked' }); return false;}
+  if (!got) {authLog('warn', 'upload refused', site, { reason: 'bad-token' }); return false;}
+  const hash = await sha256Hex(got);
+  const now = Date.now();
+  let live = null, expired = false;
+  for (const t of record.tokens) {
+    let diff = 0;
+    for (let i = 0; i < 64; i++) {diff |= hash.charCodeAt(i) ^ t.sha256.charCodeAt(i);}
+    const match = diff === 0;
+    const fresh = t.expires === undefined || now < t.expires;
+    if (match && fresh) {live = t;} else if (match) {expired = true;}
+  }
+  if (live) {authLog('log', 'upload accepted', site, { token: live.id }); return true;}
+  authLog('warn', 'upload refused', site, { reason: expired ? 'expired' : 'bad-token' });
+  return false;
+}
+
+async function sha256Hex(s) {
+  const d = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s)));
+  let hex = '';
+  for (const b of d) {hex += b.toString(16).padStart(2, '0');}
+  return hex;
+}
+
+/* One structured line per isolate per (message, site, detail): enough to
+ * see which token ids are in use and why a site is refused, without a line
+ * per upload. Never carries a token or a hash. */
+const authLogged = new Set();
+function authLog(level, msg, site, extra = {}) {
+  const key = `${msg}|${site}|${JSON.stringify(extra)}`;
+  if (authLogged.has(key)) {return;}
+  if (authLogged.size > 5000) {authLogged.clear();}
+  authLogged.add(key);
+  console[level](JSON.stringify({ msg, site, ...extra }));
 }
 
 /* Hash both sides first: constant-time compare without leaking length. */

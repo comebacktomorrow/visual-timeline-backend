@@ -84,6 +84,9 @@ cd worker && npm test
 
 These are contract tests for the API, run against the Worker in Node with an
 in-memory bucket. They don't need a Cloudflare account.
+`test/site-tokens.test.js` covers write auth with KV site tokens, and
+`test/sites.test.js` the `scripts/sites.mjs` core against a KV that serves
+overwritten values late, as the real one does.
 
 ## Deploy to Cloudflare
 
@@ -104,7 +107,9 @@ in-memory bucket. They don't need a Cloudflare account.
    ```
 
    `UPLOAD_TOKENS` is one secret holding every site's token, and writing it
-   replaces the whole map, so keep your own record of what is deployed.
+   replaces the whole map, so keep your own record of what is deployed. To
+   add, rotate and revoke one site at a time instead, bind a KV namespace
+   for site tokens (below).
    Without `VIEWER_TOKEN`, the worker refuses every read (401) and logs
    why. To let anyone who knows the URL read the frames instead, for a demo,
    set the plain variable `OPEN_READS` to `1`; it has no effect once
@@ -181,6 +186,75 @@ so that's about 50,000 uploads a day (35 hosts at one frame a minute) with
 retention on. Reads are the frames in each chunk a request misses in the
 cache: a live 6-hour chunk is read again every 15 seconds while someone
 watches it.
+
+### Optional: site tokens in KV (one site at a time)
+
+With a KV namespace bound as `SITE_TOKENS`, each site's upload tokens are a
+record of their own (key `site:<id>`, tokens stored as SHA-256 hashes), so
+adding, rotating or revoking one site never touches another. The worker only
+reads the namespace; `scripts/sites.mjs` writes it, through `wrangler` and
+your Cloudflare login. A site with no KV record still uses `UPLOAD_TOKENS`,
+so binding the namespace changes nothing until you write a record. The
+design, and why it works this way, is [docs/SITE-TOKENS.md](../docs/SITE-TOKENS.md).
+
+1. Create the namespace and bind it in `wrangler.jsonc`, then deploy:
+
+   ```bash
+   npx wrangler kv namespace create SITE_TOKENS
+   ```
+
+   ```jsonc
+   "kv_namespaces": [
+     { "binding": "SITE_TOKENS", "id": "<the id it printed>" }
+   ]
+   ```
+
+2. Run the script from the directory that holds that `wrangler.jsonc`:
+
+   ```bash
+   node scripts/sites.mjs list                         # ids, labels, dates; never tokens
+   node scripts/sites.mjs add site-c --url "$BASE"      # new site: token to .site-tokens/, then probed
+   node scripts/sites.mjs rotate site-c --overlap 7d   # new token; the old ones expire in 7 days
+   node scripts/sites.mjs rotate site-c --device player-2   # a token for one device
+   node scripts/sites.mjs revoke site-c --id k1a2b3c4d # one token; without --id, the whole site
+   ```
+
+   A new token goes to `.site-tokens/<site>.<id>.token` (mode 0600), or to
+   stdout with `--print`; nothing else ever shows it. Every change is
+   appended to `.sites-audit.jsonl`. KV can serve an overwritten record for
+   up to about a minute, so a second change to the same site within that
+   time is refused with a "try again in N s" rather than built on the stale
+   record (`.sites-journal.json` remembers what this machine last wrote).
+   A change reaches every upload within about 90 s.
+
+3. **Sites already in `UPLOAD_TOKENS`: migrate before adding any.** A secret
+   can't be read back, so nothing can tell which sites are in the map, and a
+   KV record for one of them would shadow its token and refuse its devices.
+   So `add` is refused until the map is retired:
+
+   ```bash
+   node scripts/sites.mjs probe --from record.json --url "$BASE"   # every site 411 first
+   node scripts/sites.mjs import --from record.json   # same tokens: no device changes
+   node scripts/sites.mjs probe --from record.json --url "$BASE"   # still 411
+   # watch `wrangler tail` until every site's uploads are "upload accepted" with
+   # its imported token id, then:
+   npx wrangler secret delete UPLOAD_TOKENS
+   node scripts/sites.mjs retire-legacy               # add is allowed from here
+   ```
+
+   `record.json` is your `{site: token}` record; keys starting with `_` and
+   `IMG_SIGN_KEY` are skipped. The full order and its rollback point are
+   §5 of [docs/SITE-TOKENS.md](../docs/SITE-TOKENS.md).
+
+Two rules: **never delete a site's record**, empty it (`revoke`), because
+while `UPLOAD_TOKENS` exists a deleted record lets the site fall back to its
+legacy token; and keep `.site-tokens/`, `.sites-journal.json` and
+`.sites-audit.jsonl` out of version control (they are in `.gitignore`).
+
+The worker logs, once per isolate, which token id each site's uploads
+matched (`upload accepted`), why one was refused (`upload refused` with
+`reason`: `no-site`, `bad-token`, `expired` or `revoked`), and when a site
+used the legacy map. Never a token or a hash.
 
 ### Optional: images straight from R2 (presigned links)
 
