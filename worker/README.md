@@ -261,6 +261,10 @@ matched (`upload accepted`), why one was refused (`upload refused` with
 `reason`: `no-site`, `bad-token`, `expired` or `revoked`), and when a site
 used the legacy map. Never a token or a hash.
 
+Bringing a site or host online end to end (the token, the secrets store,
+the uploader's settings, the probe, rotation and decommissioning) is
+[docs/COMMISSIONING.md](../docs/COMMISSIONING.md).
+
 ### Optional: the admin page (site tokens from a browser)
 
 `admin/` is a second, separate Worker: a page and a JSON API to list sites
@@ -494,7 +498,9 @@ The bounds are far past any real fleet:
 ## Uploading frames
 
 An uploader captures a JPEG on its cadence and POSTs it to `/upload` with
-its site, source, cadence and per-site token. If an upload fails, it drops
+its site, source, cadence and per-site token
+([docs/COMMISSIONING.md](../docs/COMMISSIONING.md) has the steps for a new
+site or host). If an upload fails, it drops
 the frame and moves on: the gap is the signal. The worker checks the body it
 actually receives: at most 2 MB (413 past that, whatever `Content-Length`
 says), and a JPEG, starting with the bytes `FF D8 FF` (415 otherwise). "Implementing your own

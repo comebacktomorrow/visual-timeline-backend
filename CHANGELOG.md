@@ -18,6 +18,9 @@
   source.
 - Added `docs/SITE-TOKENS.md`, a design proposal for site provisioning and
   the upload-token lifecycle.
+- Added `docs/COMMISSIONING.md`: one path to bring a site or host online
+  (create the site or a device token, deliver it through the secrets store,
+  configure the uploader, probe for `411`, rotate and decommission).
 - Site tokens, phase 1b first slice: `worker/admin/`, a separate admin Worker
   behind Cloudflare Access with a page and JSON API to list sites and add,
   rotate and revoke upload tokens. Writes go through one Durable Object

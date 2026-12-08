@@ -33,6 +33,7 @@ whose rows have a time, an image and a host.
 - [docs/VIEWER.md](docs/VIEWER.md): the standalone viewer and its URL parameters.
 - [worker/README.md](worker/README.md): running and deploying the worker, its settings and limits.
 - [selfhost/README.md](selfhost/README.md): the self-hosted stack.
+- [docs/COMMISSIONING.md](docs/COMMISSIONING.md): bringing a site or host online, end to end: create the site, deliver its token, configure the uploader, probe, rotate and decommission.
 - [docs/SITE-TOKENS.md](docs/SITE-TOKENS.md): site provisioning and the upload-token lifecycle. Phase 1a (per-site records in KV and the `sites` script) and the first slice of phase 1b (the admin page, `worker/admin/`) are built.
   The admin Worker can also serve the standalone viewer behind Cloudflare Access, with no key in the page address.
 
