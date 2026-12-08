@@ -1,6 +1,8 @@
 # Design: site provisioning and the upload-token lifecycle
 
-Status: **proposal, awaiting approval.** Nothing here is built or deployed.
+Status: **phase 1a built and in use** (`worker/scripts/sites.mjs`). **Phase 1b:
+a first slice is built, not deployed** (`worker/admin/`, see "Phase 1b, first
+slice" in §3). The rest of phase 1b, and phases 2 to 4, are proposals.
 
 ## Problem
 
@@ -43,6 +45,23 @@ kiosk agent, the BrightSign screenshot plugin) are unchanged.
             admin page   ──(Access SSO)────────────┤→ admin Worker → Durable Object ──write──→ KV SITE_TOKENS
             sites script ──(either)────────────────┘                  (serialises writes, idempotency, audit)
 ```
+
+## Where things stand (8 Dec 2026)
+
+- **Phase 1a is built** (the `sites` script and the optional `SITE_TOKENS`
+  read path in the upload Worker) and the **migration is done** (§5): every
+  site was imported with its existing token and probed, `UPLOAD_TOKENS` was
+  deleted, and `sites retire-legacy` was run, so `sites add` is allowed.
+  Uploads authenticate from KV alone; no device changed.
+- **Rolling back is no longer just `wrangler rollback`.** A worker version
+  from before the KV read path needs `UPLOAD_TOKENS` back first, from the
+  operator's record. A bad KV record is fixed in KV, not by rolling back.
+- **Learned in production:** a key read in the minute before it is first
+  written can read as missing for up to about 60 s, because KV caches "not
+  found"; and remote `wrangler kv key get` exits non-zero (a 404) for a
+  missing key.
+- **Next:** the first slice of phase 1b (an admin page behind Cloudflare
+  Access) is in review. The rest of phase 1b waits for an orchestrator.
 
 ## 1. Storage: one KV record per site
 
