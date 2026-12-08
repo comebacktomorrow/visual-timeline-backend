@@ -63,6 +63,9 @@ kiosk agent, the BrightSign screenshot plugin) are unchanged.
 - **The first slice of phase 1b is deployed:** the admin page, behind
   Cloudflare Access, with one admin. Sites can be listed, added, rotated and
   revoked from a browser as well as with the script.
+- **The standalone viewer is deployed behind the same Access application**
+  (8 Dec), served by the admin Worker at `/`, with the admin page at `/admin`
+  (see "Out of scope / follow-ups").
 - **Next:** the rest of phase 1b (roles, site scopes, service tokens, the
   script calling the API) waits for an orchestrator.
 
@@ -529,8 +532,8 @@ phases 1a–3 needs to change to leave room for it.
   `sites add` (later one API call or admin page action).
 - The orchestrator's side: calling the API, delivering tokens, scheduled
   rotation.
-- **The standalone viewer behind Access: built (8 Dec 2026), not yet
-  deployed.** Rather than a hostname of its own, `app.html` is served by the
+- **The standalone viewer behind Access: built and deployed (8 Dec
+  2026).** Rather than a hostname of its own, `app.html` is served by the
   admin Worker on its existing Access host, with the data reads, so no key is
   in the page address. Who may look is the Access policy (every signed-in
   person sees every site); `ADMIN_PRINCIPALS` still gates the admin page and
