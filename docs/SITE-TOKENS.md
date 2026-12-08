@@ -126,7 +126,7 @@ namespace (since deleted):
 
 - a **new key** was visible to `wrangler kv key get` at once, unless it had
   been read in the minute before (then KV can keep answering "not found" for
-  up to about 60 s; seen in production, §5);
+  up to about 60 s; seen in production, see "Where things stand");
 - an **overwrite** was not: 7 of 8 immediate reads returned the previous
   value, and the new value appeared after 29 s and 52 s in two timed runs
   (Cloudflare documents up to 60 s);
