@@ -779,12 +779,16 @@ test('the index is read in cached chunks that every step and viewer share', asyn
       if (r.done) {break;}
       q = '?cursor=' + encodeURIComponent(r.cursor);
     }
+    // a day ending mid-chunk: /frames rounds the window out to the step, so
+    // ending on NOW would cross into the next chunk at some times of day
+    const CHUNK = 6 * 3600e3;
+    const to = Math.floor(NOW / CHUNK) * CHUNK - CHUNK / 2;
     const before = DB.stats.queries;
-    await call(framesPath(NOW - 864e5, NOW, 5 * MIN), env);
+    await call(framesPath(to - 864e5, to, 5 * MIN), env);
     const first = DB.stats.queries - before;
-    assert.ok(first >= 4 && first <= 6, `a day is 4 or 5 six-hour chunks (${first} queries)`);
+    assert.equal(first, 5, 'a day from mid-chunk to mid-chunk is five six-hour chunks');
     // another zoom of the same day: every chunk comes from the cache
-    await call(framesPath(NOW - 864e5, NOW, 15 * MIN), env);
+    await call(framesPath(to - 864e5, to, 15 * MIN), env);
     assert.equal(DB.stats.queries - before, first);
   });
 });
