@@ -6,7 +6,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import worker from '../src/index.js';
-import { sites, parseDuration, LEGACY_MARKER, KV_SETTLE_MS, SitesError } from '../scripts/sites.mjs';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { sites, parseDuration, wranglerKv, LEGACY_MARKER, KV_SETTLE_MS, SitesError } from '../scripts/sites.mjs';
 
 const sha = (s) => createHash('sha256').update(s).digest('hex');
 const DAY = 864e5;
@@ -206,4 +209,26 @@ test('round trip: the upload worker accepts what the script minted, and stops wh
     await core.revoke('site-a');
     assert.equal((await probe(b.token)).status, 401, 'revoked');
   } finally { console.log = quiet; console.warn = warn; }
+});
+
+test('wranglerKv reads a missing remote key as null, and stops on any other failure', async () => {
+  // a stand-in wrangler that answers like the real one against remote KV
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sites-wr-'));
+  const bin = path.join(dir, 'wrangler');
+  fs.writeFileSync(bin, `#!/bin/sh
+key="$4"
+case "$key" in
+  site:there) printf '{"tokens":[]}' ;;
+  site:gone) echo "Value not found" ;;
+  site:missing) echo "X [ERROR] Failed to fetch https://api.cloudflare.com/client/v4/accounts/a/storage/kv/namespaces/n/values/site%3Amissing - 404: Not Found" >&2; exit 1 ;;
+  *) echo "X [ERROR] Failed to fetch https://api.cloudflare.com/client/v4/accounts/a/storage/kv/namespaces/n/values/site%3Aother - 403: Forbidden" >&2; exit 1 ;;
+esac
+`, { mode: 0o755 });
+  try {
+    const kv = wranglerKv({ wrangler: bin, cwd: dir });
+    assert.equal(await kv.get('site:there'), '{"tokens":[]}');
+    assert.equal(await kv.get('site:gone'), null, 'local: "Value not found"');
+    assert.equal(await kv.get('site:missing'), null, 'remote: a 404 for that key');
+    await assert.rejects(kv.get('site:other'), SitesError, 'a 403 is not a missing key');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
