@@ -412,8 +412,11 @@ nothing to leak through history, bookmarks or pasted links.
 1. In your copy of `admin/wrangler.jsonc`, set the `FRAMES` bucket to the
    upload Worker's `bucket_name`, keep the `assets` block as it is
    (`run_worker_first: true` puts every request through the Access check
-   first), and copy the upload Worker's `RETENTION_DAYS` and
-   `RETENTION_DAYS_HI` into `vars`, so deleted history reads as "no data".
+   first), and copy the upload Worker's `RETENTION_DAYS` into `vars`, so
+   history older than the cutoff reads as "no data" rather than offline. Put
+   it in the file, not the dashboard: `wrangler deploy` replaces dashboard
+   variables with the file's `vars` (secrets are kept). `RETENTION_DAYS_HI`
+   only affects pruning, which happens on upload, so it isn't needed.
    Leave `IMG_BASE`, `PUBLIC_URL`, `IMG_DELIVERY` and `IMG_SIGN_KEY` unset
    here, so image URLs stay on this host. The binding can write to the bucket,
    as every R2 binding can, but this Worker has no code path that does.
