@@ -223,7 +223,7 @@ upload host.
 offering add, rotate and revoke. It is SSO-protected by the same Access
 application and needs no client-side secret.
 
-**Phase 1b, first slice (built, Dec 2026).** Brought forward so sites can be
+**Phase 1b, first slice (built and deployed, 8 Dec 2026).** Brought forward so sites can be
 created from a browser before an orchestrator exists. In `worker/admin/`:
 
 - the admin Worker on its own hostname, the `SiteRegistry` Durable Object
@@ -348,6 +348,8 @@ still edit a site's KV record directly (`wrangler kv key put`). Two rules:
 
 ## 5. Migration
 
+**Done on 8 Dec 2026**, in this order; see "Where things stand".
+
 The order matters. A secret can't be read back, so nothing (not the script,
 not the admin Worker) can tell whether a site is in `UPLOAD_TOKENS`. A KV
 record for a site that's still only in the map would shadow its legacy token
@@ -401,8 +403,9 @@ site is added until the map is gone.
 
 ## 7. Decisions so far (2 Dec) and phasing
 
-1. **Orchestrator:** planned, not built. Phase 1a stands on its own; phase 1b
-   is built when an orchestrator is close.
+1. **Orchestrator:** planned, not built. Phase 1a stands on its own; the
+   rest of phase 1b is built when an orchestrator is close. Its first slice
+   (the admin page) was brought forward on 8 Dec (§3).
 2. **No tenant prefix.** A provisioner's scope is `"*"` or an explicit site
    list. The safety comes from what the role can't do (revoke, cut over
    early, import, read anything that authenticates), not from a name pattern.
