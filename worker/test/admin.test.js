@@ -226,15 +226,22 @@ test('writes must be same-origin JSON', async () => {
   assert.equal(d.kv.record('site-a'), undefined);
 });
 
-test('the page is served only to an admin, with a CSP, and never cached', async () => {
+test('the page is served at /admin only to an admin, with a CSP, and never cached', async () => {
   const d = deployment();
-  const r = await req(d, 'GET', '/');
+  const r = await req(d, 'GET', '/admin');
   assert.equal(r.status, 200);
   assert.match(r.body, /<title>Site tokens<\/title>/);
+  assert.match(r.body, /<script src="\/admin\/app\.js"/);
   assert.match(r.headers.get('content-security-policy'), /script-src 'self'/);
   assert.equal(r.headers.get('cache-control'), 'no-store');
-  assert.equal((await req(d, 'GET', '/app.js')).status, 200);
-  await logged(async () => assert.equal((await req(d, 'GET', '/', { jwt: null })).status, 403));
+  assert.equal((await req(d, 'GET', '/admin/')).status, 200);
+  assert.equal((await req(d, 'GET', '/admin/app.js')).status, 200);
+  assert.equal((await req(d, 'GET', '/admin/app.css')).status, 200);
+  // without the viewer, / leads to the admin page
+  const root = await req(d, 'GET', '/');
+  assert.equal(root.status, 302);
+  assert.equal(root.headers.get('location'), '/admin');
+  await logged(async () => assert.equal((await req(d, 'GET', '/admin', { jwt: null })).status, 403));
 });
 
 /* ---------------- the records ---------------- */

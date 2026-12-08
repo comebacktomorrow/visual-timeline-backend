@@ -14,6 +14,20 @@
 		// the same namespace the upload Worker reads: copy its id from there
 		{ "binding": "SITE_TOKENS", "id": "<SITE_TOKENS namespace id>" }
 	],
+	// The standalone viewer (optional): the upload Worker's frames bucket and
+	// the web pages. Without both, this Worker is the admin page alone.
+	"r2_buckets": [
+		// the same bucket the upload Worker writes; this Worker only reads it
+		{ "binding": "FRAMES", "bucket_name": "<the upload Worker's bucket_name>" }
+	],
+	"assets": {
+		"directory": "../../web",
+		"binding": "ASSETS",
+		// every request goes through the Worker (and its Access check) first,
+		// and only app.html and vt-core.js are served from here
+		"run_worker_first": true,
+		"html_handling": "none"
+	},
 	"durable_objects": {
 		"bindings": [{ "name": "SITE_REGISTRY", "class_name": "SiteRegistry" }]
 	},
@@ -21,5 +35,12 @@
 	// ACCESS_TEAM_DOMAIN, ACCESS_AUD and ADMIN_PRINCIPALS are set per
 	// deployment (vars in your own copy of this file, or wrangler secret put).
 	// Until all three are set, the Worker refuses every request.
+	// For the viewer, copy the upload Worker's RETENTION_DAYS into "vars"
+	// here (not in the dashboard: a deploy replaces dashboard variables with
+	// this file's), so history older than the cutoff reads as "no data"
+	// rather than offline. RETENTION_DAYS_HI only affects pruning, which
+	// happens on upload, so it isn't needed. Leave
+	// IMG_BASE, PUBLIC_URL, IMG_DELIVERY and IMG_SIGN_KEY unset: image URLs
+	// then stay on this host, where the Access cookie authorizes them.
 	"observability": { "enabled": true }
 }

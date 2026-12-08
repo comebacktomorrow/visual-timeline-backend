@@ -23,7 +23,7 @@ whose rows have a time, an image and a host.
 | --- | --- |
 | [`worker/`](worker/README.md) | The backend: a single-file Cloudflare Worker over R2, with cadence-aligned storage, immutable frame caching, per-site upload tokens and private-by-default reads (a viewer token plus signed, expiring image URLs). Its README covers running it locally with a simulated fleet and deploying it. |
 | [`selfhost/`](selfhost/README.md) | The same worker on workerd (Cloudflare's open-source Workers runtime), plus a Grafana with the plugin and a ready data source, in one Docker Compose file. Experimental. |
-| [`web/`](docs/VIEWER.md) | The standalone viewer the worker serves: an app (`app.html`), an embeddable timeline (`index.html`) and a fleet simulator (`sim.html`), for where the plugin can't be installed. |
+| [`web/`](docs/VIEWER.md) | The standalone viewer the worker serves: an app (`app.html`), an embeddable timeline (`index.html`) and a fleet simulator (`sim.html`), for where the plugin can't be installed. The app can also be served behind Cloudflare Access by the admin Worker, with no key in its address. |
 | [`docs/`](docs/API.md) | The HTTP API, the Infinity setup and the viewer's URL parameters. |
 
 ## Documentation
@@ -34,6 +34,7 @@ whose rows have a time, an image and a host.
 - [worker/README.md](worker/README.md): running and deploying the worker, its settings and limits.
 - [selfhost/README.md](selfhost/README.md): the self-hosted stack.
 - [docs/SITE-TOKENS.md](docs/SITE-TOKENS.md): site provisioning and the upload-token lifecycle. Phase 1a (per-site records in KV and the `sites` script) and the first slice of phase 1b (the admin page, `worker/admin/`) are built.
+  The admin Worker can also serve the standalone viewer behind Cloudflare Access, with no key in the page address.
 
 Using the plugin? Its documentation is in the
 [plugin repository](https://github.com/comebacktomorrow/visual-timeline).

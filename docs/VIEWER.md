@@ -37,14 +37,26 @@ always shows the timeline.
 | `annLanes`                                       | ✓   | ✓     | `shared` (default) or `per-source`                                                                                   |
 | `tz`                                             | ✓   | ✓     | show every time in this zone: an IANA name or `utc`. Default: the browser's zone                                     |
 | `thumbs`                                         | ✓   | ✓     | `source` shows a source's own times in its declared zone (see `X-Timezone` in [API.md](API.md))                      |
-| `k`                                              | ✓   | ✓     | viewer key, for an API with read auth. It ends up in browser history, so prefer signed image URLs and a scoped token |
+| `k`                                              | ✓   | ✓     | viewer key, for an API with read auth. It ends up in browser history: behind Access none is needed (below); otherwise prefer signed image URLs and a scoped token |
 | `backend`                                        | ✓   | ✓     | `mock` uses the built-in demo data instead of an API                                                                 |
+
+## Behind Cloudflare Access: no key in the link
+
+The reference admin Worker can serve `app.html` on its own host behind a
+Cloudflare Access application (see "The standalone viewer behind Access" in
+[worker/README.md](../worker/README.md)). People sign in, and the page, its
+API calls and its images all go to that host with the Access cookie, so the
+link carries no key: `https://<admin host>/?site=site-a&from=now-6h`
+is safe to bookmark and paste. Anyone the Access policy lets in sees every
+site. The embed (`index.html`) isn't served there, because the host can't
+be framed.
 
 ## The viewer token in a link
 
-An API with read auth needs the viewer token, and these pages can only take
-it from the URL (`k`). Anyone who has the link has the token, and it stays in
-browser history. So:
+Without Access, an API with read auth needs the viewer token, and these
+pages can only take it from the URL (`k`). Anyone who has the link has the
+token, and it stays in browser history. That remains the way for unattended
+screens, which can't sign in. So:
 
 - Give each link its own named viewer token, scoped to the sites it shows
   (see "Read auth" in [API.md](API.md)), so one leaked link costs one
