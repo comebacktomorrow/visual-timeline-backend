@@ -18,3 +18,10 @@
   source.
 - Added `docs/SITE-TOKENS.md`, a design proposal for site provisioning and
   the upload-token lifecycle.
+- Site tokens, phase 1b first slice: `worker/admin/`, a separate admin Worker
+  behind Cloudflare Access with a page and JSON API to list sites and add,
+  rotate and revoke upload tokens. Writes go through one Durable Object
+  (serialised, audited, never a token in logs or the audit log) and produce
+  the same KV records as `worker/scripts/sites.mjs`, whose record rules move
+  to `worker/lib/site-records.mjs`. The upload Worker and clients are
+  unchanged.

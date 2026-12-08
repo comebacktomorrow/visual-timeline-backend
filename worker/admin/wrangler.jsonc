@@ -1,0 +1,25 @@
+{
+	// The site tokens admin Worker (docs/SITE-TOKENS.md, phase 1b). Its own
+	// Worker and hostname, so a Cloudflare Access application can cover the
+	// whole host without touching uploads. See worker/README.md, "Admin page".
+	"$schema": "../node_modules/wrangler/config-schema.json",
+	"name": "visual-timeline-admin",
+	"main": "src/index.js",
+	"compatibility_date": "2026-07-08",
+	"compatibility_flags": ["nodejs_compat"],
+	"workers_dev": true,
+	// version preview URLs are other hostnames, outside the Access application
+	"preview_urls": false,
+	"kv_namespaces": [
+		// the same namespace the upload Worker reads: copy its id from there
+		{ "binding": "SITE_TOKENS", "id": "<SITE_TOKENS namespace id>" }
+	],
+	"durable_objects": {
+		"bindings": [{ "name": "SITE_REGISTRY", "class_name": "SiteRegistry" }]
+	},
+	"migrations": [{ "tag": "v1", "new_sqlite_classes": ["SiteRegistry"] }],
+	// ACCESS_TEAM_DOMAIN, ACCESS_AUD and ADMIN_PRINCIPALS are set per
+	// deployment (vars in your own copy of this file, or wrangler secret put).
+	// Until all three are set, the Worker refuses every request.
+	"observability": { "enabled": true }
+}

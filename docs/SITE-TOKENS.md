@@ -218,6 +218,23 @@ upload host.
 offering add, rotate and revoke. It is SSO-protected by the same Access
 application and needs no client-side secret.
 
+**Phase 1b, first slice (built, Dec 2026).** Brought forward so sites can be
+created from a browser before an orchestrator exists. In `worker/admin/`:
+
+- the admin Worker on its own hostname, the `SiteRegistry` Durable Object
+  (serialised writes, authoritative copy, audit log), and the admin page;
+- the API above minus `POST /api/import`, with the same paths and answers;
+- the `Cf-Access-Jwt-Assertion` check (team keys, `aud`, `iss`, expiry) and
+  `ADMIN_PRINCIPALS`, refusing everything while either is unset;
+- the record rules shared with the script (`worker/lib/site-records.mjs`).
+
+Not yet: roles other than admin and site scopes (every listed principal is
+an admin; other roles are refused), service tokens for an orchestrator,
+`Idempotency-Key`, `POST /api/import`, and moving the script onto the API.
+Until then the script and the page both write KV; the rule is one tool per
+site at a time, with about 90 s between them (the registry adopts a newer
+KV revision, the script's journal knows only its own writes).
+
 ## 4. The security lifecycle
 
 **Admin identity.**

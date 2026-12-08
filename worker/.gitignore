@@ -5,3 +5,4 @@ node_modules/
 .site-tokens/
 .sites-journal.json
 .sites-audit.jsonl
+wrangler.local.jsonc
