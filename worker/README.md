@@ -225,7 +225,10 @@ design, and why it works this way, is [docs/SITE-TOKENS.md](../docs/SITE-TOKENS.
    up to about a minute, so a second change to the same site within that
    time is refused with a "try again in N s" rather than built on the stale
    record (`.sites-journal.json` remembers what this machine last wrote).
-   A change reaches every upload within about 90 s.
+   A change reaches every upload within about 90 s. A **new** site is the
+   exception to "new keys show at once": if a device tried it in the minute
+   before `add`, KV may keep answering "not found" there for up to about
+   60 s more.
 
 3. **Sites already in `UPLOAD_TOKENS`: migrate before adding any.** A secret
    can't be read back, so nothing can tell which sites are in the map, and a
