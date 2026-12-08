@@ -528,8 +528,10 @@ phases 1a–3 needs to change to leave room for it.
 
 ## Out of scope / follow-ups
 
-- Commissioning docs for the uploading agents: "mint the token" becomes
-  `sites add` (later one API call or admin page action).
+- **Commissioning docs for the uploading agents: written (9 Dec 2026),**
+  [COMMISSIONING.md](COMMISSIONING.md). "Mint the token" is now `sites add`
+  (or `rotate --device` for one more device) or the admin page, then the
+  fleet's secrets store, the uploader's config and the `411` probe.
 - The orchestrator's side: calling the API, delivering tokens, scheduled
   rotation.
 - **The standalone viewer behind Access: built and deployed (8 Dec
