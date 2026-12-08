@@ -228,18 +228,32 @@ export function findWrangler(cwd = process.cwd()) {
 
 export function wranglerKv({ local = false, config, cwd = process.cwd(), wrangler = findWrangler(cwd) } = {}) {
   const common = ['--binding', 'SITE_TOKENS', local ? '--local' : '--remote', ...(config ? ['--config', config] : [])];
-  const run = (args) => {
+  const spawn = (args) => {
     const r = spawnSync(wrangler, ['kv', 'key', ...args, ...common],
       { cwd, encoding: 'utf8', maxBuffer: 16 << 20 });
     if (r.error) {throw new SitesError(`couldn't run wrangler: ${r.error.message}`);}
-    if (r.status !== 0) {throw new SitesError(`wrangler kv key ${args[0]} failed:\n${(r.stderr || r.stdout || '').trim()}`);}
+    return r;
+  };
+  const failed = (args, r) =>
+    new SitesError(`wrangler kv key ${args[0]} failed:\n${(r.stderr || r.stdout || '').trim()}`);
+  const run = (args) => {
+    const r = spawn(args);
+    if (r.status !== 0) {throw failed(args, r);}
     return r.stdout;
   };
   return {
     async get(key) {
-      const out = run(['get', key]);
-      // wrangler prints this (exit 0) for a missing key; stored values here are JSON
-      return out.trim() === 'Value not found' ? null : out;
+      const args = ['get', key];
+      const r = spawn(args);
+      if (r.status !== 0) {
+        // remote: a missing key is a failed fetch of its /values/ URL with a
+        // 404; anything else (no namespace, no login) still stops the script
+        const err = `${r.stderr || ''}${r.stdout || ''}`;
+        if (err.includes(`/values/${encodeURIComponent(key)} - 404`)) {return null;}
+        throw failed(args, r);
+      }
+      // local: wrangler prints this, exit 0; stored values here are JSON
+      return r.stdout.trim() === 'Value not found' ? null : r.stdout;
     },
     async put(key, value) {
       const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sites-'));
